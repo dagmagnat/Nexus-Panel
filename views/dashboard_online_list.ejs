@@ -1,9 +1,9 @@
 <div class="online-modal-controls">
-  <button type="button" class="btn-main" id="onlineRefreshBtn">Обновить</button>
+  <button type="button" class="btn-main" id="onlineRefreshBtn" aria-label="Обновить онлайн-клиентов"><svg class="online-refresh-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5 8a7.5 7.5 0 0 1 12.5-3L20 8M4 16l2.5 3A7.5 7.5 0 0 0 19 16"/></svg><span>Обновить</span></button>
   <label class="online-auto-toggle"><input type="checkbox" id="onlineAutoRefresh" <%= Number(clientAutoRefreshSeconds) > 0 ? 'checked' : '' %> /><span>Автообновление</span></label>
-  <label class="online-auto-interval"><span>Каждые</span><select id="onlineRefreshInterval"><option value="10" <%= Number(clientAutoRefreshSeconds) === 10 ? 'selected' : '' %>>10 сек.</option><option value="30" <%= Number(clientAutoRefreshSeconds) === 30 ? 'selected' : '' %>>30 сек.</option><option value="60" <%= Number(clientAutoRefreshSeconds) === 60 ? 'selected' : '' %>>60 сек.</option></select></label>
+  <label class="online-auto-interval"><span>Каждые</span><select id="onlineRefreshInterval" aria-label="Интервал автообновления онлайн-клиентов"><option value="10" <%= Number(clientAutoRefreshSeconds) === 10 ? 'selected' : '' %>>10 сек.</option><option value="30" <%= Number(clientAutoRefreshSeconds) === 30 ? 'selected' : '' %>>30 сек.</option><option value="60" <%= Number(clientAutoRefreshSeconds) === 60 ? 'selected' : '' %>>60 сек.</option></select></label>
 <% if (withNodeFilter) { %>
-  <label class="online-node-filter"><span>Узел</span><select id="onlineNodeFilter"><option value="">Все узлы</option></select></label>
+  <label class="online-node-filter"><span>Узел</span><select id="onlineNodeFilter" aria-label="Фильтр активных узлов"><option value="">Все узлы</option></select></label>
 <% } %>
 </div>
 <div id="onlineClientsStatus" class="hint">Загружаю онлайн-клиентов…</div>

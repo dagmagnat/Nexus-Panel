@@ -420,15 +420,15 @@
         </div>
 
         <div class="mobile-client-metrics">
-          <div><span>Трафик</span><strong data-client-usage-text="<%= client.id %>"><%= clientTrafficHeadline(client) %></strong></div>
-          <div><span>Лимит дней</span><strong><%= termShort(client) %></strong></div>
-          <div><span>Устройства</span><button type="button" class="client-device-count-link" title="Показать устройства клиента" aria-label="Показать устройства клиента" onclick="event.stopPropagation(); openModalById('deviceDetails-<%= client.id %>')"><%= clientDeviceUsage(client) %></button></div>
+          <div><span>Трафик</span><strong data-client-usage-text="<%= client.id %>"><%= formatClientBytes(clientUsedBytes(client)) + "\n" + (Number(client.traffic_gb || 0) > 0 ? "Лимит " + client.traffic_gb + " ГБ" : clientLimitedNodes(client).length ? "Лимиты по узлам" : "Без лимита") %></strong></div>
+          <div><span>Срок</span><strong><%= termShort(client) %></strong><small><%= isActivationPending(client) ? "После активации" : Number(client.expiry_time || 0) > 0 ? "Осталось дней" : "Бессрочно" %></small></div>
+          <div><span>Устройства</span><button type="button" class="client-device-count-link" title="Показать устройства клиента" aria-label="Показать устройства клиента" onclick="event.stopPropagation(); openModalById('deviceDetails-<%= client.id %>')"><strong><%= clientDeviceUsage(client) %></strong><small>Посмотреть ›</small></button></div>
         </div>
         <div class="mobile-client-expiry">
-          <span><%= isActivationPending(client) ? 'Срок начнётся: ' : 'Действует до: ' %><strong><%= isActivationPending(client) ? 'после активации' : expiryDateTime(client.expiry_time) %></strong></span>
+          <span class="mobile-client-expiry-label <%= !isActivationPending(client) && !Number(client.expiry_time || 0) ? 'is-unlimited' : '' %>"><%= isActivationPending(client) ? 'Срок начнётся: ' : 'Действует до: ' %><strong><%= isActivationPending(client) ? 'после активации' : expiryDateTime(client.expiry_time) %></strong></span>
           <div class="mobile-client-primary-actions">
-            <button type="button" class="btn-secondary" data-client-app-links="<%= client.id %>" data-client-title="<%= client.login %>" aria-label="Ссылка и QR-код подписки"><%- clientActionIcon('qr') %></button>
-            <button type="button" class="mobile-client-edit-link" onclick="openClientEditor(<%= client.id %>)">Изменить</button>
+            <button type="button" class="btn-secondary" data-client-app-links="<%= client.id %>" data-client-title="<%= client.login %>" aria-label="Ссылка и QR-код подписки"><%- clientActionIcon('qr') %><span>Ссылка и QR</span></button>
+            <button type="button" class="mobile-client-edit-link" onclick="openClientEditor(<%= client.id %>)"><%- clientActionIcon('edit') %><span>Изменить</span></button>
           </div>
         </div>
       </article>

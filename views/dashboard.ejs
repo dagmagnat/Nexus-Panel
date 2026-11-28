@@ -93,7 +93,7 @@
   <%- include('coreui_overview', { stats, expiringSevenCount }) %>
 <section class="card coreui-inline-online" id="coreuiOnline" aria-labelledby="onlineClientsTitle">
   <header class="coreui-card-header">
-    <div><h2 id="onlineClientsTitle">Клиенты в сети</h2><span class="muted">Здесь видна недавняя активность. Короткие проверки автовыбора тоже могут появляться в списке.</span></div>
+    <div><h2 id="onlineClientsTitle">Клиенты в сети <span class="online-total-badge" data-online-total>— онлайн</span></h2><span class="muted">Недавняя активность на узлах. Проверки автовыбора тоже могут появляться в списке.</span></div>
   </header>
     <%- include('dashboard_online_list', { inline: true, withNodeFilter: true }) %>
 </section>
@@ -783,6 +783,7 @@ function renderOnlineClients(data) {
   const visible = selected ? clients.filter(client => (client.nodes || []).some(node => String(node.id) === selected)) : clients;
   const errors = Array.isArray(data.errors) && data.errors.length ? ' · ошибки: ' + data.errors.slice(0, 2).map(escapeHtml).join(' | ') : '';
   const generated = data.generatedAt ? new Date(data.generatedAt).toLocaleTimeString('ru-RU') : '';
+  document.querySelectorAll('[data-online-total]').forEach(el => { el.textContent = clients.length + ' онлайн'; });
   if (status) status.innerHTML = `В сети: ${clients.length}${selected ? ' · по фильтру: ' + visible.length : ''}${generated ? ' · обновлено: ' + generated : ''}${errors}`;
   list.innerHTML = visible.map(client => {
     const login = client.login || client.display_name || 'Клиент';
@@ -800,7 +801,7 @@ function renderOnlineClients(data) {
           <div><strong>${escapeHtml(login)}</strong>${comment ? `<small class="muted">${escapeHtml(comment)}</small>` : ''}
           ${coreui ? '' : '<small class="muted">' + (until === '∞' ? expiry : 'До ' + expiry) + '</small>'}</div>
         </div>
-        <div class="dashboard-online-nodes" aria-label="Узлы недавней активности">${onlineNodePreviewHtml(client, key, expanded.has(key))}</div>
+        <div class="dashboard-online-nodes" aria-label="Узлы недавней активности"><span class="online-nodes-caption">Активные узлы</span>${onlineNodePreviewHtml(client, key, expanded.has(key))}</div>
         ${coreui ? '<div class="coreui-online-expiry"><span>Доступ до</span>' + expiry + '</div>' : ''}
         <button type="button" class="btn-secondary dashboard-online-action" ${key ? `data-open-online-client="${escapeHtml(key)}" data-online-focus="${escapeHtml(key)}"` : `data-online-client-detail="${escapeAttrJson(client)}"`} aria-label="Открыть клиента ${escapeHtml(login)}">Открыть</button>
       </article>`;

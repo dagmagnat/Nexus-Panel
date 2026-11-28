@@ -55,7 +55,7 @@
   }
   function activityLabel(value) {
     const key = String(value || 'unknown').toLowerCase();
-    return ({ online: 'API доступен', offline: 'API недоступен', disabled: 'Отключён', unknown: 'Нет данных', checking: 'Проверяю' })[key] || 'Нет данных';
+    return ({ online: 'API доступен', offline: 'API недоступен', disabled: 'API не проверялся', unknown: 'API: нет данных', checking: 'Проверка API' })[key] || 'Нет данных';
   }
   const nodesById = new Map(nodes.map(node => [Number(node.id), node]));
   function connectionLabel(node) {
@@ -578,9 +578,9 @@
                 data-node-search="<%= profileSearch %>"
               >
                 <button type="button" draggable="true" class="drag-handle" title="Перетащить автовыбор" aria-label="Перетащить автовыбор">⠿</button>
-                <button type="button" class="node-row-select" data-select-node="auto-<%= profile.id %>" data-node-edit-url="/nodes?tab=add&amp;auto_select_edit=<%= profile.id %>#auto-select-profile-<%= profile.id %>" aria-label="Редактировать автовыбор <%= profile.name %>">
+                <button type="button" class="node-row-select" data-select-node="auto-<%= profile.id %>" data-node-edit-url="/nodes?tab=add&amp;auto_select_edit=<%= profile.id %>#auto-select-profile-<%= profile.id %>" aria-label="Открыть параметры автовыбора <%= profile.name %>" aria-controls="nodesDetailPanel" aria-expanded="false">
                   <span class="node-row-id">A<%= profile.id %></span>
-                  <span class="node-row-name"><strong><span class="flag-badge emoji-fallback node-row-auto-icon"><%= profile.icon || '⚡' %></span><span><%= profile.name %></span></strong></span>
+                  <span class="node-row-name"><strong><span class="flag-badge emoji-fallback node-row-auto-icon"><%= profile.icon || '⚡' %></span><span><%= profile.name %></span></strong><span class="mobile-node-summary"><span class="node-summary-enabled <%= profileEnabled ? "online" : "disabled" %>">A<%= profile.id %> · <%= profileEnabled ? "Включён" : "Отключён" %></span><small><%= profile.emergencyNodeIds.length ? "Основные + резерв" : profile.nodes.length + " узл. в автовыборе" %></small></span></span>
                   <span class="node-row-type">Автовыбор</span>
                   <span class="transport-chip transport-chip-full">AUTO / HTTP</span><span class="transport-chip transport-chip-mobile">AUTO / HTTP</span>
                   <span class="badge <%= profileEnabled ? 'online' : 'offline' %>"><%= profileEnabled ? 'Включён' : 'Отключён' %></span>
@@ -628,9 +628,9 @@
                 data-node-search="<%= searchText %>"
               >
                 <button type="button" draggable="true" class="drag-handle" title="Перетащить узел" aria-label="Перетащить узел">⠿</button>
-                <button type="button" class="node-row-select" data-select-node="<%= node.id %>" data-node-edit-url="/nodes/<%= node.id %>/edit" aria-label="Редактировать узел <%= displayName %>">
+                <button type="button" class="node-row-select" data-select-node="<%= node.id %>" data-node-edit-url="/nodes/<%= node.id %>/edit" aria-label="Открыть параметры узла <%= displayName %>" aria-controls="nodesDetailPanel" aria-expanded="false">
                   <span class="node-row-id"><%= node.id %></span>
-                  <span class="node-row-name"><strong><%- flagHtml(node.country_code, node.country_flag, node.country_name_ru || node.name, node.node_type) %><span><%= displayName %></span></strong></span>
+                  <span class="node-row-name"><strong><%- flagHtml(node.country_code, node.country_flag, node.country_name_ru || node.name, node.node_type) %><span><%= displayName %></span></strong><span class="mobile-node-summary"><span class="node-summary-enabled <%= isEnabled ? "online" : "disabled" %>">#<%= node.id %> · <%= isEnabled ? "Включён" : "Отключён" %></span><span class="node-summary-api <%= activityStatus %>" data-node-mobile-api="<%= node.id %>"><%= activityLabel(activityStatus) %></span></span></span>
                   <span class="node-row-type"><%= nodeTypeLabel %></span>
                   <span class="transport-chip transport-chip-full" title="<%= transportRowText %>"><%= transportRowText %></span><span class="transport-chip transport-chip-mobile" title="<%= transportRowText %>"><%= transportRowText %></span>
                   <span class="badge <%= isEnabled ? 'online' : 'offline' %>"><%= isEnabled ? 'Включён' : 'Отключён' %></span>
@@ -666,7 +666,8 @@
           </div>
         </div>
 
-        <aside class="nodes-detail-panel" id="nodesDetailPanel" aria-live="polite">
+        <aside class="nodes-detail-panel" id="nodesDetailPanel" aria-label="Параметры узла" tabindex="-1">
+          <button type="button" class="node-mobile-back secondary" onclick="closeNodeDetailsPanel(event)">← К списку узлов</button>
           <button type="button" class="nodes-detail-close" id="nodeDetailsClose" aria-label="Скрыть детали" onclick="event.preventDefault(); event.stopPropagation(); closeNodeDetailsPanel(event); return false;">×</button>
           <% autoProfiles.forEach((profile, profileIndex) => {
             const profileEnabled = Number(profile.enabled) === 1;
@@ -731,7 +732,7 @@
                 <div class="node-detail-flag"><%- flagHtml(node.country_code, node.country_flag, node.country_name_ru || node.name, node.node_type) %></div>
                 <div class="node-detail-title">
                   <div><strong><%= displayName %></strong> <span class="badge <%= isEnabled ? 'online' : 'offline' %>"><%= isEnabled ? 'Включён' : 'Отключён' %></span></div>
-                  <small>ID: <%= node.id %> · Тип: <%= nodeTypeLabel %> · Транспорт: <%= transportCompact %></small>
+                  <small class="node-detail-desktop-meta">ID: <%= node.id %> · Тип: <%= nodeTypeLabel %> · Транспорт: <%= transportCompact %></small><small class="node-detail-mobile-meta">#<%= node.id %> · <%= isRemnawave ? "Remnawave" : "3x-ui" %></small>
                 </div>
               </div>
 
@@ -741,10 +742,10 @@
                   <button type="submit" class="danger">Удалить всех клиентов из узла</button>
                 </form>
 
-                <form method="post" action="/nodes/<%= node.id %>/check" class="inline-form node-detail-action-form js-long-action" data-loading-title="Проверяю узел" data-loading-text="Ожидание ответа ограничено коротким тайм-аутом. Недоступный узел не будет удерживать страницу 30 секунд." onclick="event.stopPropagation()">
+                <form method="post" action="/nodes/<%= node.id %>/check" class="inline-form node-detail-action-form node-action-check js-long-action" data-loading-title="Проверяю узел" data-loading-text="Ожидание ответа ограничено коротким тайм-аутом. Недоступный узел не будет удерживать страницу 30 секунд." onclick="event.stopPropagation()">
                   <button type="submit" class="btn-main">Проверить</button>
                 </form>
-                <a href="/nodes/<%= node.id %>/edit" class="link-btn secondary node-detail-action-link" onclick="event.stopPropagation()">Изменить</a>
+                <a href="/nodes/<%= node.id %>/edit" class="link-btn secondary node-detail-action-link node-action-edit" onclick="event.stopPropagation()">Изменить</a>
                 <form method="post" action="/nodes/<%= node.id %>/delete" class="inline-form node-detail-action-form node-delete-form" onclick="event.stopPropagation()" onsubmit="return confirm('Удалить узел #<%= node.id %> из Nexus? Он исчезнет из подписок. Другие узлы и пользователи Nexus сохранятся. Сервер и аккаунты в удалённой панели не удаляются.');"><button type="submit" class="danger">Удалить</button></form>
                 <% if (typeof expiredSupportNodeIds !== 'undefined' && expiredSupportNodeIds.includes(Number(node.id))) { %>
                   <div class="hint">Служебный узел: только после окончания подписки. Общий срок: <%= expiredSupportDays === 0 ? 'до продления основной подписки' : expiredSupportDays + ' дней от окончания основной подписки' %>. Индивидуальные сроки имеют приоритет. Ошибок синхронизации: <%= (supportSyncErrors.find(row => Number(row.node_id) === Number(node.id)) || {}).count || 0 %>. Ноль ошибок не означает доступность для каждого клиента: проверьте его служебный срок в редакторе пользователя.</div>
@@ -764,11 +765,12 @@
               </div>
 
               <section class="node-detail-section node-json-visibility">
+                <h3 class="mobile-node-section-title">Видимость в подписке</h3>
                 <% const hiddenInJson = Number(node.hide_standalone_json) === 1; %>
                 <form method="post" action="/nodes/<%= node.id %>/json-visibility">
                   <input type="hidden" name="hide_standalone_json" value="<%= hiddenInJson ? 0 : 1 %>" />
                   <button type="submit" class="node-json-visibility-switch" role="switch" aria-checked="<%= !hiddenInJson %>" aria-describedby="json-visibility-hint-<%= node.id %>">
-                    <span>Отдельный пункт в JSON-подписке</span>
+                    <span>Показывать отдельным узлом</span>
                     <span class="node-json-visibility-track" aria-hidden="true"></span>
                   </button>
                 </form>
@@ -776,7 +778,7 @@
                   <% if (isNativeAwg(node)) { %>
                     AmneziaWG доступен в INCY отдельным пунктом и не участвует в автовыборе Xray.
                   <% } else { %>
-                    Узел будет доступен в автовыборе, если отмечен в его активном профиле и доступен клиенту.
+                    Если скрыть узел, он продолжит работать в выбранных активных профилях автовыбора, если доступен клиенту.
                   <% } %>
                 </small>
               </section>
@@ -800,7 +802,7 @@
                   <code><%= pathValue %></code>
                   <button type="button" class="copy-mini" data-copy-text="<%= pathValue %>" title="Копировать">⧉</button>
                 </div>
-                <div class="node-detail-kv-row">
+                <div class="node-detail-kv-row <%= isRemnawave ? "node-kv-inapplicable" : "" %>">
                   <span>Inbound ID</span>
                   <strong><%= inboundValue %></strong>
                 </div>
@@ -819,10 +821,12 @@
                   <div class="node-detail-kv-row">
                     <span>Node UUID</span>
                     <code><%= node.remnawave_node_uuid || 'не выбран' %></code>
+                    <% if (node.remnawave_node_uuid) { %><button type="button" class="copy-mini" data-copy-text="<%= node.remnawave_node_uuid %>" aria-label="Копировать Node UUID">⧉</button><% } %>
                   </div>
                   <div class="node-detail-kv-row">
                     <span>Host UUID</span>
                     <code><%= node.remnawave_host_uuid || 'не выбран' %></code>
+                    <% if (node.remnawave_host_uuid) { %><button type="button" class="copy-mini" data-copy-text="<%= node.remnawave_host_uuid %>" aria-label="Копировать Host UUID">⧉</button><% } %>
                   </div>
                   <div class="node-detail-kv-row">
                     <span>Hosts в подписке</span>
@@ -910,7 +914,7 @@
                 <% } %>
               </div>
 
-              <div class="node-detail-section">
+              <div class="node-detail-section node-detail-status-section">
                 <h3>Статус и активность</h3>
                 <div class="node-status-grid">
                   <div><span>Статус</span><strong class="badge <%= isEnabled ? 'online' : 'offline' %>"><%= isEnabled ? 'Включён' : 'Отключён' %></strong></div>
@@ -940,7 +944,7 @@
   </div>
 </div>
 
-<link rel="stylesheet" href="/css/node-list-controls.css?v=2">
+<link rel="stylesheet" href="/css/node-list-controls.css?v=3">
 <script>
 
 let nodeOrderSaving = false;
@@ -1140,6 +1144,7 @@ function isNodeDrawerLayout() {
   return window.matchMedia && window.matchMedia('(max-width: 1120px)').matches;
 }
 
+let nodeDetailsReturnFocus = null;
 function closeNodeDetailsPanel(event) {
   if (event) {
     event.preventDefault();
@@ -1148,6 +1153,12 @@ function closeNodeDetailsPanel(event) {
   const layout = document.getElementById('nodesModernLayout');
   if (!layout) return false;
   layout.classList.remove('mobile-details-open', 'detail-open');
+  document.body.classList.remove('node-details-open');
+  const panel = document.getElementById('nodesDetailPanel');
+  panel?.removeAttribute('role'); panel?.removeAttribute('aria-modal');
+  document.querySelectorAll('[data-select-node]').forEach(button => button.setAttribute('aria-expanded', 'false'));
+  if (nodeDetailsReturnFocus?.isConnected) nodeDetailsReturnFocus.focus({ preventScroll: true });
+  nodeDetailsReturnFocus = null;
   if (!isNodeDrawerLayout()) layout.classList.add('details-hidden');
   return false;
 }
@@ -1161,6 +1172,15 @@ function selectNodeDetails(id, opts) {
     const shouldOpenDrawer = isNodeDrawerLayout() && openMobile;
     layout.classList.toggle('detail-open', shouldOpenDrawer);
     layout.classList.toggle('mobile-details-open', shouldOpenDrawer && isMobileNodesLayout());
+    const mobileOpen = shouldOpenDrawer && isMobileNodesLayout();
+    document.body.classList.toggle('node-details-open', mobileOpen);
+    const panel = document.getElementById('nodesDetailPanel');
+    if (mobileOpen) {
+      if (!nodeDetailsReturnFocus) nodeDetailsReturnFocus = document.activeElement;
+      panel?.setAttribute('role', 'dialog'); panel?.setAttribute('aria-modal', 'true');
+      panel?.querySelector('.node-mobile-back')?.focus({ preventScroll: true });
+    } else { panel?.removeAttribute('role'); panel?.removeAttribute('aria-modal'); }
+    document.querySelectorAll('[data-select-node]').forEach(button => button.setAttribute('aria-expanded', mobileOpen && String(button.dataset.selectNode) === String(id) ? 'true' : 'false'));
   }
   document.querySelectorAll('.node-list-row').forEach(row => {
     row.classList.toggle('is-selected', String(row.dataset.nodeId) === String(id));
@@ -1214,6 +1234,17 @@ function applyNodeFilters(options) {
 }
 
 function initNodeDetailsPanel() {
+  document.addEventListener('keydown', event => {
+    if (!document.body.classList.contains('node-details-open')) return;
+    if (event.key === 'Escape') { closeNodeDetailsPanel(event); return; }
+    if (event.key !== 'Tab') return;
+    const panel = document.getElementById('nodesDetailPanel');
+    const focusable = [...panel.querySelectorAll('button, a[href], input, select, textarea, [tabindex="0"]')].filter(el => !el.disabled && el.getClientRects().length);
+    const first = focusable[0], last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+  });
+  window.matchMedia('(max-width: 900px)').addEventListener('change', () => { if (document.body.classList.contains('node-details-open')) closeNodeDetailsPanel(); });
   document.querySelectorAll('[data-node-sort]').forEach(button => button.addEventListener('click', () => {
     const key = button.dataset.nodeSort;
     setNodeSort(nodeSortKey !== key ? key : (nodeSortDirection === 'asc' ? key : ''), nodeSortKey === key ? 'desc' : 'asc');
@@ -1232,9 +1263,8 @@ function initNodeDetailsPanel() {
           row.dataset.suppressClick = '0';
           return;
         }
-        const expand = !row.classList.contains('is-expanded');
-        getNodeRows().forEach(item => item.classList.toggle('is-expanded', item === row && expand));
-        selector.setAttribute('aria-expanded', expand ? 'true' : 'false');
+        nodeDetailsReturnFocus = selector;
+        selectNodeDetails(selector.dataset.selectNode, { openMobile: true });
         return;
       }
       selectNodeDetails(selector.dataset.selectNode, { openMobile: true });
@@ -1478,7 +1508,7 @@ async function refreshNodeStatuses() {
     if (!response.ok || !data.ok) throw new Error(data.error || 'Не удалось проверить узлы');
     (data.checks || []).forEach(check => {
       const state = ['online', 'offline', 'disabled'].includes(String(check.status)) ? String(check.status) : 'unknown';
-      const label = ({ online: 'API доступен', offline: 'API недоступен', disabled: 'Отключён', unknown: 'Нет данных' })[state] || check.statusLabel || 'Нет данных';
+      const label = ({ online: 'API доступен', offline: 'API недоступен', disabled: 'API не проверялся', unknown: 'API: нет данных' })[state] || check.statusLabel || 'Нет данных';
       document.querySelectorAll(`[data-node-live-status="${check.nodeId}"]`).forEach(container => {
         container.closest('.node-list-row')?.setAttribute('data-node-activity', state);
         const badge = container.querySelector('[data-node-live-badge]');
@@ -1494,6 +1524,7 @@ async function refreshNodeStatuses() {
           indicator.title = label;
         }
       });
+      document.querySelectorAll(`[data-node-mobile-api="${check.nodeId}"]`).forEach(status => { status.className = `node-summary-api ${state}`; status.textContent = label; status.title = check.error || ''; });
       if (check.inboundTraffic) {
         document.querySelectorAll(`[data-node-inbound-usage="${check.nodeId}"]`).forEach(row => {
           const total = row.querySelector('strong');
