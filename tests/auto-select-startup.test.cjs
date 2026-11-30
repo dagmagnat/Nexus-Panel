@@ -1,0 +1,90 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { healthPolicy } = require('../lib_auto_select_health');
+
+test('startup attempts stay in their tier and all failed tiers end at the blocker', () => {
+  const config = { outbounds: [] };
+  const policy = healthPolicy(config, { id: 7, preferredTags: ['p'], normalTags: ['n', 'n'], emergencyTags: ['e'], unavailableTag: 'blocked' });
+  const balancers = new Map(policy.balancers.map(b => [b.tag, b]));
+  const loops = new Map(config.outbounds.map(o => [o.tag, policy.reentryRules.find(r => r.inboundTag.includes(o.settings.inboundTag)).balancerTag]));
+  function choose(tag, statuses, seen = new Set()) {
+    assert(!seen.has(tag), 'fallback cycle'); seen.add(tag);
+    const b = balancers.get(tag);
+    const candidates = b.selector.filter(t => b.strategy.type === 'leastPing' ? statuses[t] === 'alive' : statuses[t] !== 'dead');
+    if (candidates.length) return candidates[0];
+    return loops.has(b.fallbackTag) ? choose(loops.get(b.fallbackTag), statuses, seen) : b.fallbackTag;
+  }
+  assert.equal(choose(policy.routeBalancerTag, {}), 'p');
+  assert.equal(choose(policy.routeBalancerTag, { p: 'dead', e: 'alive' }), 'n', 'an untested primary precedes reserves');
+  assert.equal(choose(policy.routeBalancerTag, { p: 'dead', n: 'dead', e: 'alive' }), 'e');
+  assert.equal(choose(policy.routeBalancerTag, { p: 'dead', n: 'dead', e: 'dead' }), 'blocked');
+  assert.equal(choose(policy.routeBalancerTag, { p: 'dead', n: 'alive', e: 'alive' }), 'n', 'recovered primary wins');
+  assert.deepEqual(balancers.get('auto-7-main-startup-balancer').selector, ['n']);
+});
+
+test('Xray core: cold start works before the first probe; observed dead nodes never bypass health checks', { skip: !process.env.XRAY_TEST_BIN, timeout: 30000 }, async () => {
+  const http = require('node:http'), net = require('node:net'), fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const { spawn } = require('node:child_process');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-auto-start-'));
+  const server = http.createServer((req, res) => {
+    if (req.url === '/probe') setTimeout(() => { res.writeHead(204); res.end(); }, 1800);
+    else { res.setHeader('Connection', 'close'); res.end('resource-ok'); }
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const target = server.address().port;
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  async function resource(port) {
+    return new Promise((resolve, reject) => {
+      const s = net.createConnection(port, '127.0.0.1'); let stage = 0, buf = Buffer.alloc(0), result = '';
+      s.setTimeout(4000, () => s.destroy(new Error('SOCKS resource timed out')));
+      s.on('connect', () => s.write(Buffer.from([5, 1, 0])));
+      s.on('data', data => {
+        buf = Buffer.concat([buf, data]);
+        if (stage === 0 && buf.length >= 2) { assert.equal(buf[1], 0); buf = buf.subarray(2); stage = 1; s.write(Buffer.from([5,1,0,1,127,0,0,1,target>>8,target&255])); }
+        if (stage === 1 && buf.length >= 10) { assert.equal(buf[1], 0); buf = buf.subarray(10); stage = 2; s.write('GET /resource HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n'); }
+        if (stage === 2) { result += buf.toString(); buf = Buffer.alloc(0); }
+      });
+      s.on('end', () => resolve(result)); s.on('error', reject);
+    });
+  }
+  try {
+    for (const mode of ['cold-primary', 'dead-primary', 'all-dead']) {
+      const probeSocket = net.createServer(); await new Promise(r => probeSocket.listen(0, '127.0.0.1', r));
+      const port = probeSocket.address().port; await new Promise(r => probeSocket.close(r));
+      const access = path.join(tmp, mode + '-access.log'), log = path.join(tmp, mode + '-error.log');
+      const config = { log: { loglevel: 'warning', access, error: log }, inbounds: [{ tag: 'socks', listen: '127.0.0.1', port, protocol: 'socks', settings: {} }], outbounds: [
+        { tag: 'node-main', protocol: mode === 'cold-primary' ? 'freedom' : 'blackhole', settings: {} },
+        { tag: 'node-reserve', protocol: mode === 'all-dead' ? 'blackhole' : 'freedom', settings: {} },
+        { tag: 'blocked', protocol: 'blackhole', settings: {} }
+      ], observatory: { subjectSelector: ['node-'], probeURL: `http://127.0.0.1:${target}/probe`, probeInterval: '1s', enableConcurrency: true } };
+      const policy = healthPolicy(config, { id: 1, normalTags: ['node-main'], emergencyTags: ['node-reserve'], unavailableTag: 'blocked' });
+      config.routing = { balancers: policy.balancers, rules: [...policy.reentryRules, { type: 'field', inboundTag: ['socks'], balancerTag: policy.routeBalancerTag }] };
+      const file = path.join(tmp, mode + '.json'); fs.writeFileSync(file, JSON.stringify(config));
+      const proc = spawn(process.env.XRAY_TEST_BIN, ['run', '-c', file], { stdio: 'ignore', windowsHide: true });
+      try {
+        let ready = false;
+        for (let i = 0; i < 150; i++) {
+          ready = await new Promise(r => { const s = net.connect(port, '127.0.0.1'); s.once('connect', () => { s.destroy(); r(true); }); s.once('error', () => r(false)); });
+          if (ready) break; await sleep(20);
+        }
+        assert(ready, fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : 'core not ready');
+        if (mode !== 'cold-primary') await sleep(2400);
+        const started = Date.now(), body = await resource(port).catch(error => {
+          if (mode === 'all-dead' && error.code === 'ECONNRESET') return '';
+          throw error;
+        });
+        if (mode === 'all-dead') assert(!body.includes('resource-ok'));
+        else assert(body.includes('resource-ok'));
+        if (mode === 'cold-primary') assert(Date.now() - started < 1500, 'first request waited for the probe');
+        await sleep(100);
+        const accepted = fs.readFileSync(access, 'utf8');
+        assert(accepted.includes(mode === 'all-dead' ? '-> blocked]' : mode === 'dead-primary' ? '-> node-reserve]' : '-> node-main]'), accepted);
+      } finally { proc.kill(); if (proc.exitCode === null) await new Promise(r => proc.once('exit', r)); }
+    }
+  } finally {
+    server.closeAllConnections(); await new Promise(r => server.close(r));
+    assert(path.dirname(path.resolve(tmp)) === path.resolve(os.tmpdir()) && path.basename(tmp).startsWith('nexus-auto-start-'));
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

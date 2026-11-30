@@ -19454,7 +19454,9 @@ function buildAutoSelectJsonConfig(profile, client, entries, subscriptionName) {
     candidates: candidateOutbounds.length
   };
   config.autoSelect.noHealthyNode = 'block-until-healthy';
-  config.autoSelect.fastStart = false;
+  config.autoSelect.fastStart = true;
+  config.autoSelect.startupPolicy = 'try-unobserved-primary';
+  config.autoSelect.noHealthyNode = 'block-when-all-observed-unavailable';
   config.autoSelect.probeType = 'https-through-vpn';
   config.meta = {
     ...(config.meta || {}),

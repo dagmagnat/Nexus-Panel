@@ -482,7 +482,7 @@ function initRoutingModeAssignments() {
     if (invalid !== -1 || (!rules.length && form.querySelector('[name="routing_enabled"]').checked)) {
       event.preventDefault();
       window.activateRoutingPanel?.('rules');
-      alert(invalid !== -1 ? 'Выберите узлы для каждого правила или уберите пустое правило.' : 'Добавьте хотя бы одно правило.');
+      alert(invalid !== -1 ? `Правило ${invalid + 1}: не выбран ни один узел. Отметьте серверы или нажмите «Убрать» у этого правила.` : 'Добавьте хотя бы одно правило.');
       cards[invalid]?.scrollIntoView({ block:'center' });
       return;
     }
