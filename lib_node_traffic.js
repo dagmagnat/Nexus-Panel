@@ -50,6 +50,8 @@ function initNodeTrafficSchema(db) {
   `);
   if (!db.prepare('PRAGMA table_info(node_usage_state)').all().some(c=>c.name==='api_version')) db.exec("ALTER TABLE node_usage_state ADD COLUMN api_version TEXT NOT NULL DEFAULT ''");
   if (!db.prepare('PRAGMA table_info(node_usage_state)').all().some(c=>c.name==='full_synced_at')) db.exec('ALTER TABLE node_usage_state ADD COLUMN full_synced_at INTEGER NOT NULL DEFAULT 0');
+  if (!db.prepare('PRAGMA table_info(node_usage_state)').all().some(c=>c.name==='period_start')) db.exec("ALTER TABLE node_usage_state ADD COLUMN period_start TEXT NOT NULL DEFAULT ''");
+  if (!db.prepare('PRAGMA table_info(node_usage_state)').all().some(c=>c.name==='period_base')) db.exec('ALTER TABLE node_usage_state ADD COLUMN period_base INTEGER NOT NULL DEFAULT 0');
   // Archive the known-invalid panel-wide values once, not as historical usage.
   db.transaction(() => {
     if (!db.prepare("SELECT 1 FROM node_usage_meta WHERE key='legacy-snapshots-archived'").get()) {
@@ -74,11 +76,12 @@ function initNodeTrafficSchema(db) {
   })();
 }
 
-function createNodeTraffic({ db, get, patch, baseUrl, getUser, getIdentity, title = n => n.name, now = Date.now }) {
+function createNodeTraffic({ db, get, patch, baseUrl, getUser, getIdentity, title = n => n.name, now = Date.now, renewalMode = () => '30' }) {
   initNodeTrafficSchema(db);
   const cache = new Map(), locks = new Map();
   let lastCachePruneAt = 0;
   const total = (clientId, nodeId) => Number(db.prepare('SELECT COALESCE(SUM(bytes),0) AS n FROM node_usage_daily WHERE client_id=? AND node_id=?').get(clientId,nodeId).n);
+  const beforePeriod = (clientId,nodeId,start) => Number(db.prepare('SELECT COALESCE(SUM(bytes),0) AS n FROM node_usage_daily WHERE client_id=? AND node_id=? AND day<?').get(clientId,nodeId,start).n);
   const state = (c, n) => db.prepare('SELECT * FROM node_usage_state WHERE client_id=? AND node_id=?').get(c,n);
   function ensure(c,n) { db.prepare('INSERT OR IGNORE INTO node_usage_state(client_id,node_id) VALUES(?,?)').run(c,n); }
   function markError(c,n,error) { ensure(c,n);db.prepare('UPDATE node_usage_state SET error=? WHERE client_id=? AND node_id=?').run(String(error),c,n); }
@@ -153,7 +156,10 @@ function createNodeTraffic({ db, get, patch, baseUrl, getUser, getIdentity, titl
         ON CONFLICT(client_id,node_id,day) DO UPDATE SET bytes=excluded.bytes WHERE excluded.bytes>node_usage_daily.bytes`);
       for (const r of result.rows) upsert.run(map.client_id,map.node_id,r.day,r.bytes,'remnawave-node-series');
       db.prepare(`UPDATE node_usage_state SET scope_key=?,updated_at=?,api_version=?,error='',full_synced_at=CASE WHEN ? THEN ? ELSE full_synced_at END WHERE client_id=? AND node_id=?`).run(result.key,result.syncedAt,result.version,result.full ? 1 : 0,result.syncedAt,map.client_id,map.node_id);
-      const used = Math.max(0,total(map.client_id,map.node_id)-old.reset_base);
+      // Late statistics from the previous month must not consume this month's quota.
+      let resetBase=old.reset_base;
+      if(old.period_start){const prior=beforePeriod(map.client_id,map.node_id,old.period_start);resetBase+=prior-old.period_base;db.prepare('UPDATE node_usage_state SET reset_base=?,period_base=? WHERE client_id=? AND node_id=?').run(resetBase,prior,map.client_id,map.node_id);}
+      const used = Math.max(0,total(map.client_id,map.node_id)-resetBase);
       db.prepare('UPDATE client_nodes SET upload_bytes=0,download_bytes=?,used_bytes=? WHERE id=?').run(used,used,map.id);
     })();
     return db.prepare('SELECT * FROM client_nodes WHERE id=?').get(map.id);
@@ -164,15 +170,16 @@ function createNodeTraffic({ db, get, patch, baseUrl, getUser, getIdentity, titl
     const globalLimit = Math.max(0,Number(c.traffic_gb || 0))*1024**3;
     // Normal ACTIVE refreshes already have a recent user snapshot. Re-read
     // before changing native state, not on every unchanged quota check.
-    const mustWrite = Number(user.trafficLimitBytes)!==globalLimit || user.status==='LIMITED' || (user.trafficLimitStrategy && user.trafficLimitStrategy!=='NO_RESET');
+    const strategy = globalLimit>0 && String(renewalMode())==='month' ? 'MONTH' : 'NO_RESET';
+    const mustWrite = Number(user.trafficLimitBytes)!==globalLimit || user.status==='LIMITED' || (user.trafficLimitStrategy && user.trafficLimitStrategy!==strategy);
     const fresh = mustWrite ? await getUser(node,getIdentity(user)) : user;
     if (!fresh) throw new Error('Пользователь исчез из Remnawave.');
     const identity = getIdentity(fresh);
-    const payload = {...(/^\d+$/.test(identity) ? {id:Number(identity)} : {uuid:identity}),trafficLimitBytes:globalLimit,trafficLimitStrategy:'NO_RESET'};
+    const payload = {...(/^\d+$/.test(identity) ? {id:Number(identity)} : {uuid:identity}),trafficLimitBytes:globalLimit,trafficLimitStrategy:strategy};
     const remoteUsed = Number(fresh.userTraffic?.usedTrafficBytes ?? fresh.usedTrafficBytes ?? 0);
     const pending = Number(c.start_on_activation)===1 && Number(c.activation_started_at || 0)<=0 && Number(c.duration_days || 0)>0;
     if (fresh.status==='LIMITED' && (globalLimit===0 || remoteUsed<globalLimit) && Number(c.enabled)!==0 && !pending && (!c.expiry_time || Number(c.expiry_time)>Date.now())) payload.status='ACTIVE';
-    if (Number(fresh.trafficLimitBytes)!==globalLimit || payload.status || fresh.trafficLimitStrategy && fresh.trafficLimitStrategy!=='NO_RESET') {
+    if (Number(fresh.trafficLimitBytes)!==globalLimit || payload.status || fresh.trafficLimitStrategy && fresh.trafficLimitStrategy!==strategy) {
       await patch(node,'/api/users',payload);
       // Read back: do not pretend a proxy's success envelope applied the quota.
       const confirmed = await getUser(node,identity);
@@ -229,19 +236,22 @@ function createNodeTraffic({ db, get, patch, baseUrl, getUser, getIdentity, titl
       }
     });
   }
-  async function resetMapping(node,user,map,{resetNative,onResetCommitted}={}) {
+  async function resetMapping(node,user,map,{resetNative,onResetCommitted,periodStart=null}={}) {
     node = {...node,id:map.node_id};
     return locked(`${baseUrl(node.panel_url)}|${getIdentity(user)}`, async () => {
       user = await syncAccount(node,user,map);
-      save(map,await read(node,user,true,map));
+      save(map,await read(node,user,!periodStart,map));
       if (resetNative) await resetNative();
+      if(periodStart&&!/^\d{4}-\d{2}-01$/.test(periodStart))throw new Error('Некорректная граница месяца.');
       db.transaction(() => {
-        db.prepare('UPDATE node_usage_state SET reset_base=? WHERE client_id=? AND node_id=?').run(total(map.client_id,map.node_id),map.client_id,map.node_id);
-        db.prepare('UPDATE client_nodes SET upload_bytes=0,download_bytes=0,used_bytes=0 WHERE id=?').run(map.id);
+        const sum=total(map.client_id,map.node_id);
+        if(periodStart){const prior=beforePeriod(map.client_id,map.node_id,periodStart);db.prepare('UPDATE node_usage_state SET reset_base=?,period_start=?,period_base=? WHERE client_id=? AND node_id=?').run(prior,periodStart,prior,map.client_id,map.node_id);db.prepare('UPDATE client_nodes SET upload_bytes=0,download_bytes=?,used_bytes=? WHERE id=?').run(sum-prior,sum-prior,map.id);}
+        else {db.prepare('UPDATE node_usage_state SET reset_base=? WHERE client_id=? AND node_id=?').run(sum,map.client_id,map.node_id);db.prepare('UPDATE client_nodes SET upload_bytes=0,download_bytes=0,used_bytes=0 WHERE id=?').run(map.id);}
       })();
       if(onResetCommitted)onResetCommitted();
       try {
-        await reconcile(node,user,{...map,used_bytes:0});
+        const freshMap=db.prepare('SELECT * FROM client_nodes WHERE id=?').get(map.id);
+        await reconcile(node,user,freshMap);
       } catch(e) {
         const warning = 'Счётчик Nexus обнулён. Проверка применения лимита: ' + e.message;
         db.prepare('UPDATE node_usage_state SET error=? WHERE client_id=? AND node_id=?').run(warning,map.client_id,map.node_id);

@@ -80,7 +80,7 @@ test('real HTTP: scoped reporting, individual/bulk/all reset, CSRF and viewer pr
   data=JSON.parse((await request('/node-traffic/data.json?from='+today+'&to='+today)).text);assert.equal(data.nodes[0].totalBytes,50*GB);assert.equal(data.nodes[1].totalBytes,3*GB);
   // Routing saved in Nexus must apply to Remnawave JSON entries, not change
   // server profiles or their XHTTP/TLS transport settings.
-  r=await request('/routing');assert.equal(r.status,200,r.text);assert.match(r.text,/data-node-id="1"/);assert.match(r.text,/data-node-id="2"/);
+  r=await request('/routing');assert.equal(r.status,200,r.text);assert.match(r.text,/data-routing-node-option[\s\S]*?value="1"/);assert.match(r.text,/data-routing-node-option[\s\S]*?value="2"/);
   const routingForm={routing_enabled:'1',routing_modes:['proxy-except','node-selective'],routing_mode_nodes_proxy_except:[1],routing_mode_nodes_node_selective:[2],
     except_domains:'domain:direct-only.example',custom_domains:'domain:proxy-only.example',adblock_enabled:'1',adblock_domains:'domain:ads-only.example'};
   r=await request('/routing',routingForm);assert.equal(r.status,302,r.text);assert.ok(!r.location.includes('error='),r.location);
@@ -121,7 +121,7 @@ test('real HTTP: scoped reporting, individual/bulk/all reset, CSRF and viewer pr
   const priorityHtml=(await request('/routing')).text;
   assert.equal((priorityHtml.match(/name="custom_domains"/g)||[]).length,1);
   assert.equal((priorityHtml.match(/name="custom_ips"/g)||[]).length,1);
-  assert.match(priorityHtml,/Всегда через VPN — приоритет над direct/);
+  assert.match(priorityHtml,/id="routing-force-proxy"/);
   assert.ok(priorityHtml.indexOf('name="custom_domains"')>priorityHtml.indexOf('id="routing-force-proxy"'));
   const storedPriority=db.prepare("SELECT value FROM app_settings WHERE key='routing_config'").get().value;
   r=await request('/routing',{...routingForm,custom_domains:'http://',custom_ips:'not-an-ip'});
@@ -130,7 +130,7 @@ test('real HTTP: scoped reporting, individual/bulk/all reset, CSRF and viewer pr
   await request('/routing',routingForm);
   const dnsForm={...routingForm,routing_dns_controls:'1',direct_dns_enabled:'1',direct_dns_preset:'doh_yandex',sniffing_route_only:'1'};
   r=await request('/routing',dnsForm);assert.ok(!r.location.includes('error='),r.location);
-  r=await request('/routing');assert.equal(r.status,200,r.text);assert.match(r.text,/name="direct_dns_enabled" value="1" checked/);assert.match(r.text,/name="sniffing_route_only" value="1" checked/);
+  r=await request('/routing');assert.equal(r.status,200,r.text);assert.match(r.text,/data-rule-dns-enabled checked/);assert.match(r.text,/name="sniffing_route_only" value="1" checked/);
   configs=await jsonConfigs();let dnsGermany=configFor(configs,'germany.invalid'),dnsFinland=configFor(configs,'finland.invalid');
   assert.equal(dnsGermany.dns.servers.find(x=>x.tag==='nexus-dns-direct').address,'https+local://common.dot.dns.yandex.net/dns-query');
   assert.deepEqual(dnsGermany.dns.servers.find(x=>x.tag==='nexus-dns-direct').domains,['domain:direct-only.example']);

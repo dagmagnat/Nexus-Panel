@@ -19,6 +19,7 @@ function harness(t) {
   const users = new Map(), writes = [];
   const ctx = vm.createContext({ db, console, Date, Number, String, Math, Object,
     clampByteNumber:n=>Math.max(0,Number(n)||0),
+    getSetting:(key,fallback)=>fallback,
     FETCH_TIMEOUT_MS:1000, isClientActivationPending:() => false,
     requireRemnawaveSquadUuid:node => 'squad-'+node.id,
     normalizeRemnawaveUsername: name => name, remnawaveExpiryState:() => ({expired:false,iso:'2030-01-01T00:00:00.000Z'}),

@@ -1906,6 +1906,7 @@ require('./lib_access_routes').attachAccessRoutes({ app, access, render, db, dat
 initSupportSchema(db);
 initClientDirectory(db);
 const nodeTraffic = createNodeTraffic({db,
+ renewalMode:()=>getSetting('traffic_renewal_days','30'),
   get: (node, route) => remnawaveApiGet(node, route, 15000),
   patch: (node, route, body) => remnawaveApiPatch(node, route, body, 15000),
   baseUrl: normalizeRemnawaveBaseUrl,
@@ -4743,7 +4744,7 @@ function buildRemnawaveUserPayload(node, client, opts = {}, current = null, mode
     status,
     // A node allowance must never overwrite the panel-wide user allowance.
     trafficLimitBytes: toTotalGbBytes(Math.max(0, Number(client.traffic_gb || 0))),
-    trafficLimitStrategy: 'NO_RESET',
+    trafficLimitStrategy: Number(client.traffic_gb || 0)>0 && getSetting('traffic_renewal_days','30')==='month' ? 'MONTH' : 'NO_RESET',
     description: description || '',
     // Remnawave's hwidDeviceLimit is a device/HWID limit, not an IP limit.
     // Keeping it tied to limit_ip caused iPhone/Happ registrations to evict
@@ -15017,7 +15018,7 @@ app.get('/settings', requireAuth, async (req, res) => {
     subscriptionDeviceLimitNoticeTitle: getSubscriptionNoticeTitle('device-limit'),
     subscriptionDeviceRefreshMode: deviceRefreshPolicy(getSetting('subscription_device_refresh_mode','manual')).mode,
     awgDevicePeersEnabled: awgDevicesEnabled(),
-    trafficRenewalDays: Number(getSetting('traffic_renewal_days','30')),
+    trafficRenewalDays: getSetting('traffic_renewal_days','30'),
     trafficRenewalError: getSetting('traffic_renewal_error',''),
     awgDeviceSyncError: getSetting('awg_device_sync_error',''),
     subscriptionDeviceStaleHours: deviceRefreshPolicy('',getSetting('subscription_device_stale_hours','72')).staleHours,
@@ -15212,7 +15213,7 @@ app.post('/settings/subscription-revision/bump', requireAuth, (req, res) => {
 app.post('/settings/happ-control', requireAuth, (req, res) => {
   try {
     const renewalDays=req.body.traffic_renewal_controls==='1'?String(req.body.traffic_renewal_days||'0'):getSetting('traffic_renewal_days','30');
-    if(!['0','30'].includes(renewalDays))throw Error('Период обновления трафика: выключено или 30 дней.');
+    if(!['0','30','month'].includes(renewalDays))throw Error('Период обновления трафика: выключено, каждые 30 дней или первого числа месяца.');
     const deviceAwg=req.body.awg_device_controls==='1'?req.body.awg_device_peers_enabled==='1':awgDevicesEnabled();
     const devicePolicy = deviceRefreshPolicy(String(req.body.subscription_device_refresh_mode || getSetting('subscription_device_refresh_mode','manual')), req.body.subscription_device_stale_hours ?? getSetting('subscription_device_stale_hours','72'));
     if (!deviceAwg && devicePolicy.mode === 'reset-on-refresh' && req.body.subscription_device_refresh_mode === 'reset-on-refresh' && req.body.subscription_device_reset_ack !== '1') throw new Error('Подтверди ослабление лимита устройств для полного сброса при обновлении.');
@@ -17893,7 +17894,7 @@ app.post('/clients/:id/traffic/reset', requireAuth, async (req, res) => {
 
 
 const quotaCycles = require('./lib_quota_cycles').createQuotaCycles({
- db,days:()=>Number(getSetting('traffic_renewal_days','30')),
+ db,days:()=>getSetting('traffic_renewal_days','30'),
  entries:()=>{
   // Read the directory once per cycle instead of two queries per attachment.
   const clients=new Map(db.prepare('SELECT * FROM clients WHERE enabled=1').all().map(c=>[c.id,c]));
@@ -17906,14 +17907,14 @@ const quotaCycles = require('./lib_quota_cycles').createQuotaCycles({
    return [{scope,map,node,client,label:client.login+' / '+getNodePublicName(node)}];
   });
  },
- reset:async (group,commit)=>{
+ reset:async (group,commit,{periodStart=null}={})=>{
   const {node,client,map}=group[0];
   if(awgDevicesEnabled() && require('./lib_amneziawg').isAmneziaWG(getCachedInbound(node))){
    const errors=await awgDevices.sweep();const failed=errors.find(e=>Number(e.nodeId)===Number(node.id));if(failed)throw Error(failed.error);
    awgDevices.reset(client.id,node.id);zeroClientNodeTraffic(map.id,client.id,node.id);commit();
   }else if(isRemnawaveNode(node)){
    const user=await getRemnawaveUserByUuid(node,map.remote_uuid);if(!user)throw Error('Пользователь не найден в Remnawave.');
-   const result = await nodeTraffic.resetMapping(node,user,map,{onResetCommitted:commit});
+   const result = await nodeTraffic.resetMapping(node,user,map,{onResetCommitted:commit,periodStart});
    if (result?.warning) throw new Error(result.warning);
   }else{
    const request=buildClientTrafficResetRequest({node,map,client,h1cloud:isH1CloudNode(node)||isH1Cloud3xuiNode(node),modern3xui:is3xuiV3Mode(node)});
