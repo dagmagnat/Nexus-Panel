@@ -51,6 +51,11 @@
   #routing-rule-list > .routing-mode-assignment > .routing-rule-heading > button {
     width:auto; min-width:0; min-height:36px; padding:4px 12px; white-space:nowrap; justify-self:end;
   }
+  #routing-rule-list [data-routing-remove-rule] { background:#bc2948 !important; color:#fff !important; border:1px solid #d64561 !important; }
+  #routing-rule-list [data-routing-remove-rule]:hover { background:#9f1d39 !important; }
+  #routing-remove-confirm { width:min(440px,calc(100vw - 32px)); padding:24px; border:1px solid var(--line); border-radius:16px; background:var(--surface); color:var(--text); }
+  #routing-remove-confirm::backdrop { background:rgba(0,0,0,.55); }
+  #routing-remove-confirm .actions { display:flex; justify-content:flex-end; gap:12px; margin-top:20px; }
   #routing-rule-list .routing-rule-modes {
     gap:8px 16px; padding:6px 0 8px;
   }
@@ -197,12 +202,17 @@
               <legend>Что направлять через VPN</legend>
               <label><input type="radio" name="rule-mode-<%= index %>" value="node-selective" <%= rule.mode === 'node-selective' ? 'checked' : '' %> /> Только по списку</label>
               <label><input type="radio" name="rule-mode-<%= index %>" value="proxy-except" <%= rule.mode === 'proxy-except' ? 'checked' : '' %> /> Всё, кроме списка</label>
+              <label><input type="radio" name="rule-mode-<%= index %>" value="priority-exit" <%= rule.mode === 'priority-exit' ? 'checked' : '' %> /> По списку через другой узел · приоритет</label>
             </fieldset>
+            <div class="form-grid" data-rule-priority-fields <%= rule.mode === 'priority-exit' ? '' : 'hidden' %>>
+              <label class="field half"><span>Узел выхода для списка</span><select data-rule-target><option value="">Выберите узел</option><% nodes.filter(n => n.node_type === 'remnawave' && !priorityReserveNodeIds.includes(Number(n.id))).forEach(n => { %><option value="<%= n.id %>" <%= Number(rule.targetNodeId) === Number(n.id) ? 'selected' : '' %>><%= n.name %><%= Number(n.hide_standalone_json) === 1 ? ' · скрыт' : '' %></option><% }) %></select></label>
+              <label class="switch-row field half"><input type="checkbox" data-rule-priority-enabled <%= rule.enabled === false ? '' : 'checked' %> /><span><strong>Правило включено</strong><small>Снимите галочку, чтобы вернуть обычный маршрут списка, сохранив параметры.</small></span></label>
+            </div>
             <p class="hint" data-routing-mode-help></p>
-            <div class="routing-node-picker-head"><strong>Узлы правила</strong><span><button type="button" data-routing-select-all>Все доступные</button><button type="button" data-routing-clear>Снять</button></span></div>
+            <div class="routing-node-picker-head"><strong data-rule-node-caption>Узлы правила</strong><span><button type="button" data-routing-select-all>Все доступные</button><button type="button" data-routing-clear>Снять</button></span></div>
             <div class="routing-node-checkboxes">
               <% nodes.forEach(n => { const unavailable = n.inbound_protocol === 'amneziawg'; %>
-                <label data-routing-node-option data-routing-unsupported="<%= unavailable ? '1' : '0' %>">
+                <label data-routing-node-option data-routing-reserve="<%= priorityReserveNodeIds.includes(Number(n.id)) ? '1' : '0' %>" data-routing-unsupported="<%= unavailable ? '1' : '0' %>">
                   <input type="checkbox" value="<%= n.id %>" <%= unavailable ? 'disabled' : (rule.nodeIds.includes(Number(n.id)) ? 'checked' : '') %> />
                   <span><%- flagHtml(n.country_code, n.country_flag, n.country_name_ru || n.name) %><strong><%= n.name %><%= n.label_suffix && !String(n.name).includes(n.label_suffix) ? ' · ' + n.label_suffix : '' %></strong><small><%= unavailable ? 'AmneziaWG' : n.transport_label || '' %><%= Number(n.enabled) === 0 ? ' · отключён' : '' %></small></span>
                 </label>
@@ -382,6 +392,7 @@
 </div>
 
 <script src="/js/routing-dns-picker.js?v=2.7.45"></script>
+<dialog id="routing-remove-confirm"><h3>Убрать правило?</h3><p>Действительно хотите убрать <strong data-remove-rule-label></strong>?</p><p class="hint">Изменение применяется после сохранения маршрутизации.</p><div class="actions"><button type="button" class="btn-secondary" value="no" autofocus onclick="this.closest('dialog').close('no')">Нет</button><button type="button" class="btn-danger" value="yes" onclick="this.closest('dialog').close('yes')">Да, убрать</button></div></dialog>
 <script>
 let geodataCatalog = { geosite: [], geoip: [], notes: [] };
 const LOYAL_GEOSITE_URL = 'https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat';
@@ -405,10 +416,16 @@ function syncRoutingModeAssignments() {
     card.querySelector('[data-routing-rule-title]').textContent = title;
     card.querySelector('[data-routing-remove-rule]').setAttribute('aria-label', `Убрать правило ${index + 1}`);
     catalog?.add(new Option(title, String(index + 1)));
-    const except = card.querySelector('input[type="radio"]:checked')?.value === 'proxy-except';
+    const mode = card.querySelector('input[type="radio"]:checked')?.value;
+    const except = mode === 'proxy-except';
+    const priority = mode === 'priority-exit';
+    card.querySelector('[data-rule-priority-fields]').hidden = !priority;
+    card.querySelector('[data-rule-node-caption]').textContent = priority ? 'Основные узлы: где применять маршрут' : 'Узлы правила';
     const customDns = card.querySelector('[data-rule-dns-enabled]').checked;
+    if (priority) card.querySelector('[data-rule-dns-mode]').value = 'custom';
+    card.querySelectorAll('[data-rule-dns-mode] option').forEach(option => { option.disabled = priority && option.value !== 'custom'; });
     const dnsMode = card.querySelector('[data-rule-dns-mode]').value;
-    const routeHelp = except ? 'Список идёт напрямую, остальной трафик — через VPN.' : 'Список идёт через VPN, остальной трафик — напрямую.';
+    const routeHelp = priority ? 'Список идёт с основных узлов через выбранный узел выхода. Остальной трафик сохраняет основное правило. Скрытый узел доступен для выхода, даже если он не выдан клиентам. Антиглушилки исключены. Между серверами используется отдельная служебная учётная запись.' : except ? 'Список идёт напрямую, остальной трафик — через VPN.' : 'Список идёт через VPN, остальной трафик — напрямую.';
     const dnsHelp = !customDns ? 'Используется основной DNS.' : dnsMode === 'system-all' ? 'Для всех доменов используется системный DNS устройства.' : (except ? 'DNS списка тоже идёт напрямую.' : 'DNS списка тоже идёт через VPN.');
     card.querySelector('[data-routing-mode-help]').textContent = `${routeHelp} ${dnsHelp}`;
     card.querySelector('[data-rule-dns-fields]').hidden = !customDns;
@@ -419,15 +436,17 @@ function syncRoutingModeAssignments() {
         ? 'Ядро использует localhost — системный DNS устройства. Основной и отдельный DNS списка в этом режиме не применяются.'
         : 'Домены списка используют выбранный ниже DNS, остальные — системный. При отказе DNS списка запрос не переключается на системный DNS.')
         + ' В VPN-режиме фактический DNS зависит от INCY/Happ и ОС; это не всегда DNS провайдера. DNS не скрывает подключение к VPN.';
-    card.querySelectorAll('[data-routing-node-option] input:checked').forEach(input => owners.set(input.value, card));
+    if (!priority) card.querySelectorAll('[data-routing-node-option] input:checked').forEach(input => owners.set(input.value, card));
   });
   if (catalog && Number(selected) <= cards.length) catalog.value = selected;
   cards.forEach(card => {
+    const priority = card.querySelector('input[type="radio"]:checked')?.value === 'priority-exit';
+    const target = card.querySelector('[data-rule-target]').value;
     card.querySelectorAll('[data-routing-node-option]').forEach(option => {
       const input = option.querySelector('input');
       const owner = owners.get(input.value);
       const unsupported = option.dataset.routingUnsupported === '1';
-      input.disabled = unsupported || (!!owner && owner !== card);
+      input.disabled = unsupported || (priority ? option.dataset.routingReserve === '1' || input.value === target : !!owner && owner !== card);
       option.classList.toggle('is-unavailable', input.disabled);
       option.title = unsupported ? 'Маршрутизация Xray недоступна для AmneziaWG' : (input.disabled ? 'Узел выбран в другом правиле' : '');
     });
@@ -453,10 +472,17 @@ function initRoutingModeAssignments() {
   };
   document.getElementById('routing-add-rule').addEventListener('click', addRule);
   list.addEventListener('change', syncRoutingModeAssignments);
-  list.addEventListener('click', event => {
+  list.addEventListener('click', async event => {
     const card = event.target.closest('[data-routing-mode-card]');
     if (!card) return;
     if (event.target.closest('[data-routing-remove-rule]')) {
+      const dialog = document.getElementById('routing-remove-confirm');
+      dialog.querySelector('[data-remove-rule-label]').textContent = card.querySelector('[data-routing-rule-title]').textContent;
+      const accepted = await new Promise(resolve => {
+        dialog.addEventListener('close', () => resolve(dialog.returnValue === 'yes'), { once:true });
+        dialog.returnValue = 'no';dialog.showModal();
+      });
+      if (!accepted) return;
       card.remove();
       document.getElementById('routing-catalog-target').value = '';
     } else if (event.target.closest('[data-routing-select-all]')) {
@@ -470,6 +496,8 @@ function initRoutingModeAssignments() {
     const cards = routingRuleCards();
     const rules = cards.map(card => ({
       mode: card.querySelector('input[type="radio"]:checked')?.value,
+      targetNodeId: Number(card.querySelector('[data-rule-target]').value || 0),
+      enabled: card.querySelector('[data-rule-priority-enabled]').checked,
       nodeIds: [...card.querySelectorAll('[data-routing-node-option] input:checked:not(:disabled)')].map(input => Number(input.value)),
       domains: card.querySelector('[data-rule-domains]').value,
       ips: card.querySelector('[data-rule-ips]').value,

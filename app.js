@@ -479,6 +479,9 @@ const PORT = Number(process.env.PORT || 3000);
 const APP_SECRET = process.env.APP_SECRET || 'change-me';
 const SESSION_SECRET = process.env.SESSION_SECRET || 'change-session-secret';
 const SENSITIVE_SETTING_KEYS = new Set([
+  'youtube_exit_config',
+  'priority_exit_state',
+  'priority_exit_targets',
   'panel_access_key',
   'telegram_bot_token',
   'telegram_manager_bot_token',
@@ -14634,6 +14637,16 @@ app.get('/routing/geodata-index', requireAuth, async (req, res) => {
   }
 });
 
+const priorityExits = require('./lib_priority_exit').createPriorityExit({
+  db, getSetting, setSetting, apiGet: remnawaveApiGet, apiPatch: remnawaveApiPatch, unwrap: unwrapRemnawaveResponse,
+  resolveTarget: require('./lib_priority_exit_target').createPriorityTarget({
+    getSetting, setSetting, apiGet: remnawaveApiGet, apiPost: remnawaveApiPost, getUser: getRemnawaveUserByUsername,
+    unwrap: unwrapRemnawaveResponse, normalizeUrl: normalizeRemnawaveSubscriptionUrl, fetchLines: fetchSubscriptionLines,
+    parseCandidate: parseRemnawaveShareCandidate, hostDescriptor: getRemnawaveHostDescriptor,
+    filterByHost: filterRemnawaveCandidatesByHost, parseOutbound: parseVlessLineToOutbound
+  })
+});
+
 app.get('/routing', requireAuth, (req, res) => {
   const cfg = getRoutingConfig();
   let directDnsError = '';
@@ -14642,10 +14655,12 @@ app.get('/routing', requireAuth, (req, res) => {
     catch (err) { directDnsError = String(err.message || err); }
   }
   const savedRuleNodes = new Set(cfg.assignmentExplicit ? Object.values(getRoutingModeAssignments(cfg)).flat() : []);
+  for (const rule of cfg.ruleGroups || []) if (rule.mode === 'priority-exit') { rule.nodeIds.forEach(id => savedRuleNodes.add(id)); savedRuleNodes.add(rule.targetNodeId); }
   const routableNodes = db.prepare(`SELECT * FROM nodes WHERE node_type != ? ORDER BY ${nodeOrderSql()}`).all(NODE_TYPE_H1CLOUD)
     .filter(node => (Number(node.enabled) === 1 || savedRuleNodes.has(Number(node.id))) && isClientManagedNode(node))
     .map(enrichNodeWithCachedTransport);
   render(res, 'routing', {
+    priorityReserveNodeIds: getAutoSelectProfiles().flatMap(profile => profile.emergencyNodeIds || []),
     routingPresets: ROUTING_PRESETS,
     ruleDnsGroups: [...personalDnsGroups(cfg.personalDns), ...RULE_DNS_GROUPS],
     personalDns: cfg.personalDns,
@@ -14692,7 +14707,7 @@ app.get('/routing', requireAuth, (req, res) => {
   });
 });
 
-app.post('/routing', requireAuth, (req, res) => {
+app.post('/routing', requireAuth, async (req, res) => {
   try {
     const previousRoutingCfg = getRoutingConfig();
     const presetsRaw = req.body.presets;
@@ -14743,6 +14758,7 @@ app.post('/routing', requireAuth, (req, res) => {
     } : directDnsSettings(previousRoutingCfg);
     if (directOptions.directDnsEnabled) parseDirectDnsServers(directOptions.directDnsPreset, directOptions.directDnsCustom, personalDns);
     const savedRuleNodes = new Set(previousRoutingCfg.assignmentExplicit ? Object.values(getRoutingModeAssignments(previousRoutingCfg)).flat() : []);
+    for (const rule of previousRoutingCfg.ruleGroups || []) if (rule.mode === 'priority-exit') { rule.nodeIds.forEach(id => savedRuleNodes.add(id)); savedRuleNodes.add(rule.targetNodeId); }
     const routableNodeIds = new Set(db.prepare('SELECT * FROM nodes WHERE node_type != ?').all(NODE_TYPE_H1CLOUD)
       .filter(node => (Number(node.enabled) === 1 || savedRuleNodes.has(Number(node.id))) && isClientManagedNode(node))
       .filter(node => !require('./lib_amneziawg').isAmneziaWG(getCachedInbound(node))).map(row => Number(row.id)));
@@ -14808,6 +14824,7 @@ app.post('/routing', requireAuth, (req, res) => {
       happAutoRoutingEnabled: previousRoutingCfg.happRoutingProfileEnabled === true,
       defaultsVersion: 7
     };
+    await priorityExits.synchronize(cfg.ruleGroups || [], cfg.enabled);
     setSetting('routing_config', JSON.stringify(cfg));
     bumpSubscriptionRevision();
     res.redirect('/routing?message=' + encodeURIComponent('Маршрутизация сохранена в JSON-подписке. Отдельный Happ routing-профиль не изменён. Обнови подписку в приложении.'));
@@ -19371,7 +19388,7 @@ function buildAutoSelectJsonConfig(profile, client, entries, subscriptionName) {
   const primaryIds = new Set([...(profile.normalNodeIds || []), profile.preferredNodeId].filter(Boolean).map(Number));
   const availablePrimaryEntries = usableEntries.filter(entry => primaryIds.has(Number(entry.nodeId)));
   const policyEntries = availablePrimaryEntries.length ? availablePrimaryEntries : usableEntries;
-  const sharedGroup = routingCfg.ruleGroups?.find(group =>
+  const sharedGroup = routingCfg.ruleGroups?.find(group => group.mode !== 'priority-exit' &&
     policyEntries.every(entry => group.nodeIds.includes(Number(entry.nodeId)))) || null;
   const routingMode = routingEnabled ? String(sharedGroup?.mode || routingCfg.mode || 'proxy-except') : '';
   const config = buildHappJsonConfig(
@@ -19713,7 +19730,7 @@ function buildHappJsonConfig(client, lines, subscriptionName, routingEnabledForT
 
   const baseRoutingCfg = getRoutingConfig();
   const group = options.routingGroup !== undefined ? options.routingGroup
-    : baseRoutingCfg.ruleGroups?.find(rule => rule.nodeIds.includes(Number(options.nodeId)));
+    : baseRoutingCfg.ruleGroups?.find(rule => rule.mode !== 'priority-exit' && rule.nodeIds.includes(Number(options.nodeId)));
   const routingCfg = policyForGroup(baseRoutingCfg, group);
   const assignedRoutingMode = String(options.routingMode || getRoutingModeForNode(options.nodeId, routingCfg) || '');
   // Keep the node assignment as the source of truth. If the caller has already
@@ -19884,6 +19901,30 @@ function buildHappJsonConfig(client, lines, subscriptionName, routingEnabledForT
     directDomains: getRoutingDirectDomains(routingCfg), proxyDomains: getRoutingProxyDomains(routingCfg),
     listProxyDomains: routingCfg.listProxyDomains || []
   });
+  if (baseRoutingCfg.enabled !== false) {
+    const sourceIds = new Set((options.entryNodeIds || [options.nodeId]).map(Number));
+    const overrides = (baseRoutingCfg.ruleGroups || []).filter(r => r.mode === 'priority-exit' && r.enabled !== false && r.nodeIds.some(id => sourceIds.has(id)));
+    if (overrides.length) {
+      normalized.routing ||= { domainStrategy: 'IPOnDemand', rules: [] };
+      normalized.routing.rules ||= [];
+      const rules = [], priorityDnsServers = [];
+      for (const [index, rule] of overrides.entries()) {
+        if (rule.domains.length) rules.push({ type: 'field', domain: rule.domains, outboundTag: 'proxy' });
+        if (rule.ips.length) rules.push({ type: 'field', ip: rule.ips, outboundTag: 'proxy' });
+        if (rule.directDnsEnabled && rule.domains.length) {
+          const tag = 'priority-list-dns-' + index;
+          const servers = parseDirectDnsServers(rule.directDnsPreset, rule.directDnsCustom, routingCfg.personalDns);
+          priorityDnsServers.push(...servers.map(server => ({ ...server, domains: rule.domains, tag, skipFallback: true })));
+          rules.unshift({ type: 'field', inboundTag: [tag], outboundTag: 'proxy' });
+        }
+      }
+      normalized.dns.servers.unshift(...priorityDnsServers);
+      const existing = normalized.routing.rules;
+      let at = 0;
+      while (existing[at] && (existing[at].outboundTag === 'block' || existing[at].ip?.includes('geoip:private'))) at++;
+      existing.splice(at, 0, ...rules);
+    }
+  }
   prepareJsonDns(normalized.dns, { fastFallback: options.fastDnsFallback, personalDns: routingCfg.personalDns });
   return normalized;
 }
