@@ -19423,6 +19423,22 @@ function buildAutoSelectJsonConfig(profile, client, entries, subscriptionName) {
     }
   );
 
+  // A single auto profile needs a single routing/DNS policy valid on reserves too.
+  // Candidate selection still retains primary-first / emergency-only fallback.
+  {
+    const reserveIds = new Set((profile.emergencyNodeIds || [profile.emergencyNodeId]).map(Number));
+    const reserveEntry = usableEntries.find(entry => reserveIds.has(Number(entry.nodeId)));
+    if (reserveEntry && routingEnabled) {
+      const reserveConfig = buildHappJsonConfig(client, [reserveEntry.line], profile.title, true, {
+        nodeId: Number(reserveEntry.nodeId), preserveXhttpExtra: true
+      });
+      if (reserveConfig.routing?.rules?.length && reserveConfig.outbounds.every(outbound => ['proxy', 'direct', 'block'].includes(outbound.tag))) {
+        config.dns = reserveConfig.dns;
+        config.routing = reserveConfig.routing;
+      }
+    }
+  }
+
   const tagPrefix = `auto-${Number(profile.id)}-node-`;
   const candidateOutbounds = (config.outbounds || []).filter(outbound => /^proxy(?:-|$)/.test(String(outbound?.tag || '')));
   // Xray matches selectors by prefix. Equal-width indices keep node 1
@@ -19488,8 +19504,8 @@ function buildAutoSelectJsonConfig(profile, client, entries, subscriptionName) {
     candidates: candidateOutbounds.length
   };
   config.autoSelect.noHealthyNode = 'block-until-healthy';
-  config.autoSelect.fastStart = true;
-  config.autoSelect.startupPolicy = 'try-unobserved-primary';
+  config.autoSelect.fastStart = false;
+  config.autoSelect.startupPolicy = 'wait-for-healthy-tier';
   config.autoSelect.noHealthyNode = 'block-when-all-observed-unavailable';
   config.autoSelect.probeType = 'https-through-vpn';
   config.meta = {

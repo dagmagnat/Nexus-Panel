@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { healthPolicy } = require('../lib_auto_select_health');
 
-test('startup attempts stay in their tier and all failed tiers end at the blocker', () => {
+test('healthy primaries precede reserves; unobserved and failed tiers cannot bypass probes', () => {
   const config = { outbounds: [] };
   const policy = healthPolicy(config, { id: 7, preferredTags: ['p'], normalTags: ['n', 'n'], emergencyTags: ['e'], unavailableTag: 'blocked' });
   const balancers = new Map(policy.balancers.map(b => [b.tag, b]));
@@ -15,15 +15,16 @@ test('startup attempts stay in their tier and all failed tiers end at the blocke
     if (candidates.length) return candidates[0];
     return loops.has(b.fallbackTag) ? choose(loops.get(b.fallbackTag), statuses, seen) : b.fallbackTag;
   }
-  assert.equal(choose(policy.routeBalancerTag, {}), 'p');
-  assert.equal(choose(policy.routeBalancerTag, { p: 'dead', e: 'alive' }), 'n', 'an untested primary precedes reserves');
+  assert.equal(choose(policy.routeBalancerTag, {}), 'blocked');
+  assert.equal(choose(policy.routeBalancerTag, { p: 'dead', e: 'alive' }), 'e');
   assert.equal(choose(policy.routeBalancerTag, { p: 'dead', n: 'dead', e: 'alive' }), 'e');
   assert.equal(choose(policy.routeBalancerTag, { p: 'dead', n: 'dead', e: 'dead' }), 'blocked');
   assert.equal(choose(policy.routeBalancerTag, { p: 'dead', n: 'alive', e: 'alive' }), 'n', 'recovered primary wins');
-  assert.deepEqual(balancers.get('auto-7-main-startup-balancer').selector, ['n']);
+  assert.deepEqual(balancers.get('auto-7-main-balancer').selector, ['n']);
+  assert(policy.balancers.every(b => b.strategy.type === 'leastPing'));
 });
 
-test('Xray core: cold start works before the first probe; observed dead nodes never bypass health checks', { skip: !process.env.XRAY_TEST_BIN, timeout: 30000 }, async () => {
+test('Xray core: healthy primary, LTE fallback and all-dead blocker', { skip: !process.env.XRAY_TEST_BIN, timeout: 30000 }, async () => {
   const http = require('node:http'), net = require('node:net'), fs = require('node:fs'), os = require('node:os'), path = require('node:path');
   const { spawn } = require('node:child_process');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-auto-start-'));
@@ -69,7 +70,7 @@ test('Xray core: cold start works before the first probe; observed dead nodes ne
           if (ready) break; await sleep(20);
         }
         assert(ready, fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : 'core not ready');
-        if (mode !== 'cold-primary') await sleep(2400);
+        await sleep(2600);
         const started = Date.now(), body = await resource(port).catch(error => {
           if (mode === 'all-dead' && error.code === 'ECONNRESET') return '';
           throw error;
