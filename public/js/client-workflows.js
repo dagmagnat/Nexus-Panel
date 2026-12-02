@@ -13,6 +13,7 @@
     const picked = document.getElementById('bulkPickedNodes');
     const submit = document.getElementById('bulkSubmit');
     const routes = {
+      visibility: ['/clients/bulk-change', 'Изменить видимость'],
       edit: ['/clients/bulk-change', 'Применить'],
       disable: ['/clients/bulk-change', 'Отключить'],
       reset: ['/clients/traffic/reset-selected', 'Сбросить трафик'],
@@ -39,7 +40,7 @@
         group: 'Будут обработаны все клиенты выбранной группы.',
         tag: 'Будут обработаны все клиенты с выбранной меткой.',
         'group-tag': 'Будут обработаны клиенты, которые входят в группу и имеют выбранную метку.',
-        selected: 'Отмечено на странице: ' + getUniqueClientSelection().size,
+        selected: 'Выбрано пользователей: ' + getUniqueClientSelection().size,
       }[scope];
       document.getElementById('bulkDisableHint').textContent = allNodes.checked
         ? 'Подписки клиентов будут выключены целиком.'

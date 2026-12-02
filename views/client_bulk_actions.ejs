@@ -13,11 +13,12 @@
             <option value="group">Клиентам группы</option>
             <option value="tag">Клиентам с меткой</option>
             <option value="group-tag">Клиентам группы с меткой</option>
-            <option value="selected">Выбранным на странице</option>
+            <option value="selected">Выбранным пользователям</option>
           </select>
         </label>
         <label>Что сделать
           <select name="bulk_action">
+            <option value="visibility">Видимость узла</option>
             <option value="edit">Изменить данные и лимиты</option>
             <option value="disable">Отключить доступ</option>
             <option value="reset">Сбросить трафик</option>
@@ -34,6 +35,14 @@
         </label>
       </div>
       <p class="hint" id="bulkScopeHint"></p>
+      <fieldset data-bulk-modes="visibility" hidden>
+        <legend>Видимость узла в подписке</legend>
+        <div class="client-workflow-grid">
+          <label>Узел<select name="visibility_node_id" required><option value="">Выберите узел</option><% nodes.forEach(node => { %><option value="<%= node.id %>"><%= nodeName(node) %></option><% }) %></select></label>
+          <label>Видимость<select name="node_visibility" required><option value="hide">Скрыть</option><option value="show">Показать</option><option value="inherit">Как в настройках узла</option></select></label>
+        </div>
+        <p class="hint">Меняет отдельный пункт подписки только у клиентов, которым назначен узел. Доступ, лимиты и участие в автовыборе сохраняются.</p>
+      </fieldset>
       <fieldset data-bulk-modes="edit">
         <legend>Подписка клиента</legend>
         <div class="client-workflow-grid">

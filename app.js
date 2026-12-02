@@ -16154,6 +16154,7 @@ app.post('/nodes', requireAuth, async (req, res) => {
     if (normalizedNodeType === NODE_TYPE_3XUI) {
       db.prepare('UPDATE nodes SET last_status = ?, last_error = ? WHERE id = ?').run('online', '', node.id);
     }
+    db.prepare('UPDATE nodes SET hide_standalone_json=? WHERE id=?').run(req.body.hide_standalone_json === '1' ? 1 : 0, node.id);
     const importClientsFromNewNode = req.body.import_clients_from_node === '1';
     const createExistingClients = req.body.create_existing_clients_on_node === '1' || req.body.add_clients_from_aggregator === '1';
     const remnawaveInfo = isRemnawaveType && check.ok
@@ -16285,7 +16286,9 @@ app.post('/nodes/:id/json-visibility', requireAuth, (req, res) => {
   if (hidden !== '0' && hidden !== '1') return res.status(400).send('Некорректная видимость узла.');
   const result = db.prepare('UPDATE nodes SET hide_standalone_json = ? WHERE id = ?').run(Number(hidden), nodeId);
   if (!result.changes) return res.status(404).send('Узел не найден.');
-  const message = hidden === '1' ? 'Узел скрыт из списка JSON-подписки.' : 'Показ узла в JSON-подписке включён.';
+  if (req.body.apply_all_clients === '1') db.prepare("UPDATE client_nodes SET subscription_visibility='inherit' WHERE node_id=?").run(nodeId);
+  bumpSubscriptionRevision();
+  const message = hidden === '1' ? 'Узел скрыт по умолчанию в подписках.' : 'Узел виден по умолчанию в подписках.';
   const query = new URLSearchParams({ tab: 'list', show_node: String(nodeId), message });
   return res.redirect('/nodes?' + query.toString());
 });
@@ -16654,6 +16657,10 @@ app.post('/nodes/:id/edit', requireAuth, async (req, res) => {
     }
     db.prepare('UPDATE nodes SET reality_mlkem_hint=?, subscription_endpoint=? WHERE id=?').run(mlkemFormValue(req.body, existingNode), subscriptionEndpoint, nodeId);
     db.prepare('UPDATE nodes SET api_connect_ip=? WHERE id=?').run(apiConnectIp, nodeId);
+    if (req.body.hide_standalone_json !== undefined) {
+      db.prepare('UPDATE nodes SET hide_standalone_json=? WHERE id=?').run(req.body.hide_standalone_json === '1' ? 1 : 0, nodeId);
+      if (Number(existingNode.hide_standalone_json) !== (req.body.hide_standalone_json === '1' ? 1 : 0)) bumpSubscriptionRevision();
+    }
     const updatedNode = db.prepare('SELECT * FROM nodes WHERE id = ?').get(nodeId);
     if (normalizedNodeType === NODE_TYPE_3XUI && (Number(existingNode.allow_udp443) !== Number(updatedNode.allow_udp443) || Number(existingNode.reality_mlkem_hint) !== Number(updatedNode.reality_mlkem_hint) || existingNode.subscription_endpoint !== updatedNode.subscription_endpoint)) {
       bumpSubscriptionRevision();
@@ -17333,6 +17340,16 @@ app.post('/clients/bulk-change', requireAuth, async (req, res) => {
       const nodes = body.support_node_id ? [Number(body.support_node_id)] : getSubscriptionExpiredGraceNodeIds();
       const count = assignSupportDays(clients.map(client => client.id), nodes, String(body.support_mode || ''), body.support_days);
       return res.redirect('/clients?message=' + encodeURIComponent(`Служебный доступ обновлён для ${count} клиентов.`));
+    }
+    if (mode === 'visibility') {
+      const nodeId = Number(body.visibility_node_id);
+      const visibility = String(body.node_visibility || '');
+      if (!Number.isSafeInteger(nodeId) || !db.prepare('SELECT id FROM nodes WHERE id=?').get(nodeId)) throw Error('Выберите существующий узел.');
+      if (!['hide', 'show', 'inherit'].includes(visibility)) throw Error('Выберите видимость узла.');
+      const update = db.prepare('UPDATE client_nodes SET subscription_visibility=? WHERE client_id=? AND node_id=? AND subscription_visibility<>?');
+      const count = db.transaction(() => clients.reduce((sum, client) => sum + update.run(visibility, client.id, nodeId, visibility).changes, 0)).immediate();
+      if (count) bumpSubscriptionRevision();
+      return res.redirect('/clients?message=' + encodeURIComponent('Видимость узла обновлена: ' + count + ' назначений. Доступ и автовыбор сохранены.'));
     }
     if (!['edit', 'disable'].includes(mode)) throw Error('Выберите действие.');
     const isEdit = mode === 'edit';

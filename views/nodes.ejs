@@ -120,7 +120,8 @@
           <small class="hint">Например: Германия + 1 = Германия-1. Флаг и страна остаются от выбранной страны в подписке.</small>
         </div>
 
-        <div class="field half">
+        <div class="field"><label>Видимость узла в подписках</label><select name="hide_standalone_json"><option value="0" >Виден по умолчанию</option><option value="1" >Скрыт по умолчанию</option></select><small class="hint">Узел остаётся доступен автовыбору. Личная настройка клиента имеет приоритет; массовое действие меняет её у выбранных пользователей.</small></div>
+<div class="field half">
           <label>Тип узла</label>
           <select name="node_type" class="js-node-type-select">
             <option value="3xui" <%= creatingAutoSelect ? '' : 'selected' %>>3x-ui</option>
@@ -770,9 +771,10 @@
                 <form method="post" action="/nodes/<%= node.id %>/json-visibility">
                   <input type="hidden" name="hide_standalone_json" value="<%= hiddenInJson ? 0 : 1 %>" />
                   <button type="submit" class="node-json-visibility-switch" role="switch" aria-checked="<%= !hiddenInJson %>" aria-describedby="json-visibility-hint-<%= node.id %>">
-                    <span>Показывать отдельным узлом</span>
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><% if (hiddenInJson) { %><path d="m3 3 18 18"/><% } %></svg><span><%= hiddenInJson ? 'Скрыт по умолчанию' : 'Виден по умолчанию' %></span>
                     <span class="node-json-visibility-track" aria-hidden="true"></span>
                   </button>
+                  <label class="hint"><input type="checkbox" name="apply_all_clients" value="1"> Применить всем клиентам, сбросив личные исключения</label>
                 </form>
                 <small class="hint" id="json-visibility-hint-<%= node.id %>">
                   <% if (isNativeAwg(node)) { %>

@@ -42,6 +42,7 @@
     <% if (typeof apiAddressWarning !== 'undefined' && apiAddressWarning) { %><div class="alert warning" data-api-address-warning><%= apiAddressWarning %></div><% } %>
     <form id="nodeEditForm" method="post" action="/nodes/<%= node.id %>/edit" class="<%= apiMode === 'password' ? 'auth-password-active' : 'auth-token-active' %>">
       <div class="form-grid">
+<div class="field"><label>Видимость узла в подписках</label><select name="hide_standalone_json"><option value="0" <%= Number(node.hide_standalone_json) !== 1 ? "selected" : "" %>>Виден по умолчанию</option><option value="1" <%= Number(node.hide_standalone_json) === 1 ? "selected" : "" %>>Скрыт по умолчанию</option></select><small class="hint">Узел остаётся доступен автовыбору. Личная настройка клиента имеет приоритет; массовое действие меняет её у выбранных пользователей.</small></div>
         <div class="field">
           <label>Страна</label>
           <select name="country_code" required>
