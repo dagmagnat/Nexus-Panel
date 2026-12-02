@@ -1651,6 +1651,7 @@ addColumnIfMissing('nodes', 'api_connect_ip', "TEXT NOT NULL DEFAULT ''");
   addColumnIfMissing('traffic_snapshots', 'source_kind', "TEXT NOT NULL DEFAULT 'legacy'");
   addColumnIfMissing('client_nodes', 'enabled', 'INTEGER NOT NULL DEFAULT 1');
   addColumnIfMissing('client_nodes', 'subscription_policy_only', 'INTEGER NOT NULL DEFAULT 0');
+  addColumnIfMissing('client_nodes', 'subscription_visibility', "TEXT NOT NULL DEFAULT 'inherit'");
 
   addColumnIfMissing('telegram_users', 'username', "TEXT DEFAULT ''");
   addColumnIfMissing('telegram_users', 'first_name', "TEXT DEFAULT ''");
@@ -1913,6 +1914,10 @@ const nodeTraffic = createNodeTraffic({db,
   getUser: getRemnawaveUserByUuid,
   getIdentity: getRemnawaveUserRemoteId,
   title: getNodePublicName
+});
+
+const clientNodeVisibility = require('./lib_client_node_visibility').createClientNodeVisibility({
+  db, profiles: () => getAutoSelectProfiles({ enabledOnly: true })
 });
 
 // Node traffic: authenticated, CSRF-protected through the existing middleware.
@@ -16871,6 +16876,7 @@ app.get('/clients', requireAuth, async (req, res) => {
       cn.remote_uuid,
       cn.traffic_gb,
       cn.limit_ip,
+      cn.subscription_visibility,
       cn.upload_bytes,
       cn.download_bytes,
       cn.used_bytes,
@@ -16988,6 +16994,7 @@ app.get('/clients', requireAuth, async (req, res) => {
   // Rendering a page must not snapshot counters for the whole installation.
   // Background collection/traffic routes already maintain the history.
   render(res, 'clients', {
+    nodeVisibilityHiddenIds: clientNodeVisibility.defaults(),
     clients,
     nodes,
     clientGroups,
@@ -17073,6 +17080,7 @@ app.post(['/clients/tags/:id/delete', '/client-tags/:id/delete'], requireAuth, (
 app.post('/clients', requireAuth, async (req, res) => {
   try {
     validateClientQuotaForm(req.body);
+    const postedNodeVisibility = clientNodeVisibility.posted(req.body);
     const { login, limit_ip, device_limit, duration_days, traffic_gb, comment } = req.body;
     let nodeIds = req.body.node_ids || [];
 
@@ -17168,6 +17176,8 @@ app.post('/clients', requireAuth, async (req, res) => {
         node_enabled: true
       });
     }
+
+    if (clientNodeVisibility.save(clientId, postedNodeVisibility)) bumpSubscriptionRevision();
 
     const message = startOnActivation
       ? 'Клиент создан. Срок начнётся после первого добавления подписки в приложение с поддержкой HWID.'
@@ -17955,6 +17965,7 @@ function zeroClientNodeTraffic(mapId, clientId, nodeId, seen = new Set()) {
 app.post('/clients/:id/edit', requireAuth, async (req, res) => {
   try {
     validateClientQuotaForm(req.body);
+    const postedNodeVisibility = clientNodeVisibility.posted(req.body);
     const clientId = Number(req.params.id);
     const client = db.prepare('SELECT * FROM clients WHERE id = ?').get(clientId);
     if (!client) throw new Error('Клиент не найден');
@@ -17991,6 +18002,7 @@ app.post('/clients/:id/edit', requireAuth, async (req, res) => {
     replaceClientTags(clientId, req.body.tag_ids);
 
     const updatedClient = db.prepare('SELECT * FROM clients WHERE id = ?').get(clientId);
+    const visibilityChanged = clientNodeVisibility.save(clientId, postedNodeVisibility);
     const nodesForEdit = db.prepare(`SELECT * FROM nodes WHERE enabled = 1 ORDER BY ${nodeOrderSql()}`).all().filter(isClientManagedNode);
     const nodeErrors = [];
 
@@ -18040,6 +18052,8 @@ app.post('/clients/:id/edit', requireAuth, async (req, res) => {
         console.error('Update client node failed:', errText);
       }
     }
+
+    if (clientNodeVisibility.save(clientId, postedNodeVisibility) || visibilityChanged) bumpSubscriptionRevision();
 
     const message = nodeErrors.length
       ? 'Клиент обновлён локально. Часть узлов не приняла изменения.'
@@ -18223,7 +18237,7 @@ app.get('/sub/:slug', async (req, res) => {
   if (maybeRedirectToCurrentSubscriptionRevision(req, res)) return;
 
   const { entries, subscriptionExpiryOverride } = await buildSubscriptionEntriesForRequest(req, res, client);
-  const lines = entries.map(e => e.line);
+  const lines = visiblePlainSubscriptionEntries(client, entries, { includeNotices: true }).map(e => e.line);
   const subscriptionName = getSetting('subscription_name', DEFAULT_SUBSCRIPTION_NAME);
   const subscriptionUserInfo = buildSubscriptionUserInfo(entries, client, { expiryTime: subscriptionExpiryOverride });
 
@@ -18243,15 +18257,17 @@ app.get('/sub/:slug', async (req, res) => {
 });
 
 
-function visiblePlainSubscriptionEntries(client, entries, { includeFallbackNodes = false } = {}) {
+function visiblePlainSubscriptionEntries(client, entries, { includeFallbackNodes = false, includeNotices = false } = {}) {
   const { hiddenNodeIds } = buildAutoSelectJsonConfigs(client, entries, '');
   for (const row of db.prepare('SELECT id FROM nodes WHERE hide_standalone_json = 1').all()) hiddenNodeIds.add(row.id);
   const individuallyVisible = new Set(includeFallbackNodes
     ? getAutoSelectProfiles({ enabledOnly: true }).flatMap(profile => profile.emergencyNodeIds)
     : []);
+  for (const id of individuallyVisible) hiddenNodeIds.delete(id);
+  clientNodeVisibility.apply(client.id, hiddenNodeIds);
   return entries.filter(entry => {
     const id = Number(entry.nodeId);
-    return entry.nodeType !== 'notice' && (!hiddenNodeIds.has(id) || individuallyVisible.has(id));
+    return entry.nodeType === 'notice' ? includeNotices : !hiddenNodeIds.has(id);
   });
 }
 
@@ -18304,7 +18320,7 @@ app.get('/sub-plain/:slug', async (req, res) => {
     res.setHeader('Content-Disposition','attachment; filename="awg-client-'+client.id+'-node-'+nodeId+'.conf"');
     return res.send(Buffer.from(match[1],'base64url').toString('utf8'));
   }
-  let visibleEntries = entries;
+  let visibleEntries = visiblePlainSubscriptionEntries(client, entries, { includeNotices: true });
   if (req.nexusKaring || plainProfile) {
     visibleEntries = visiblePlainSubscriptionEntries(client, entries, {
       includeFallbackNodes: req.nexusKaring && deviceState?.allowed && !isClientExpired(client)
@@ -19994,6 +20010,7 @@ app.get('/json/:slug', async (req, res) => {
   for (const row of db.prepare('SELECT id FROM nodes WHERE hide_standalone_json = 1').all()) {
     hiddenNodeIds.add(row.id);
   }
+  clientNodeVisibility.apply(client.id, hiddenNodeIds);
   const showStandalone = entry => entry.nodeType === 'notice' || !hiddenNodeIds.has(Number(entry.nodeId));
   const awgConfigs = incyJson
     ? entries.filter(showStandalone).map(entry => require('./lib_amneziawg').jsonContainer(entry)).filter(Boolean)

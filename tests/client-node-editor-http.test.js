@@ -147,11 +147,12 @@ for (const kind of ['3xui-modern', '3xui-legacy', 'remna-3.3', 'remna-3.4']) {
     const untouched = await edit(2); assert.ok(!untouched.location.includes('error='), untouched.location); assert.equal(writes.length, 0);
     assert.equal((await edit(2, { _csrf: 'wrong', node_enabled_2: '1' })).status, 403); assert.equal(writes.length, 0);
     const invalid = await edit(2, { node_enabled_2: '1', node_traffic_gb_2: '-1' }); assert.ok(invalid.location.includes('error=')); assert.equal(writes.length, 0);
-    const selected = await edit(2, { node_enabled_2: '1', node_traffic_gb_2: '2.5', node_enabled_3: '1', node_traffic_gb_3: '99' });
+    const selected = await edit(2, { node_enabled_2: '1', node_traffic_gb_2: '2.5', node_visibility_2: 'hide', node_enabled_3: '1', node_traffic_gb_3: '99' });
     assert.ok(!selected.location.includes('error='), selected.location + log);
     assert.equal(db.prepare('SELECT traffic_gb FROM client_nodes WHERE client_id=2 AND node_id=2').get()?.traffic_gb, 2.5);
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM client_nodes WHERE client_id=2 AND node_id!=2').get().n, 0);
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM client_nodes WHERE node_id=2').get().n, 1, 'only the edited client is assigned');
+    assert.equal(db.prepare('SELECT subscription_visibility FROM client_nodes WHERE client_id=2 AND node_id=2').get().subscription_visibility, 'hide');
     assert.equal(remote.size, 2); assert.ok(remote.has('beta')); assert.ok(!remote.has('gamma'));
     const repeated = await edit(2, { node_enabled_2: '1', node_traffic_gb_2: '0' }); assert.ok(!repeated.location.includes('error='), repeated.location);
     assert.equal(remote.size, 2); assert.equal(db.prepare('SELECT traffic_gb FROM client_nodes WHERE client_id=2 AND node_id=2').get().traffic_gb, 0);
@@ -168,8 +169,14 @@ for (const kind of ['3xui-modern', '3xui-legacy', 'remna-3.3', 'remna-3.4']) {
     assert.equal(db.prepare('SELECT traffic_gb FROM client_nodes WHERE client_id=3 AND node_id=2').get()?.traffic_gb, 7);
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM client_nodes WHERE node_id IN (4,5)').get().n, 0);
     const stable = db.prepare('SELECT uuid,sub_slug FROM clients WHERE id=2').get(); assert.deepEqual(stable, { uuid: uuids[1], sub_slug: 'editor-client-key-2' });
+    assert.equal(db.prepare('SELECT subscription_visibility FROM client_nodes WHERE client_id=2 AND node_id=2').get().subscription_visibility, 'hide', 'old forms preserve the override');
     const after = editor((await request('/clients?q=beta')).text, 2); assert.ok(checkbox(after, 2).includes('checked'));
     assert.ok(!checkbox(after, 4).includes('checked'));
+    assert.match(after, /name="node_visibility_2" value="hide"/);
+    const shown = await edit(2, { node_enabled_2: '1', node_visibility_2: 'show' });
+    assert.ok(!shown.location.includes('error='), shown.location);
+    assert.equal(db.prepare('SELECT subscription_visibility FROM client_nodes WHERE client_id=2 AND node_id=2').get().subscription_visibility, 'show');
+    assert.equal(db.prepare('SELECT subscription_visibility FROM client_nodes WHERE client_id=1 AND node_id=2').get().subscription_visibility, 'inherit');
     await stop(); await start(); cookies.clear(); csrf = ''; await login();
     assert.ok(checkbox(editor((await request('/clients?q=beta')).text, 2), 2).includes('checked'), 'assignment persists after restart');
     if (!remna) {

@@ -734,6 +734,12 @@ test('client actions target the whole directory and app links serve a protected 
     (name,node_ids,emergency_node_id,emergency_node_ids,enabled) VALUES ('Резерв', '[1]', 1, '[1]', 1)`).run();
   assert.match((await request(route, null, hwid)).text, /vless:\/\//);
   assert.doesNotMatch((await request(route)).text, /vless:\/\//);
+  db.prepare("UPDATE client_nodes SET subscription_visibility='hide' WHERE client_id=?").run(client.id);
+  assert.doesNotMatch((await request(route, null, hwid)).text, /vless:\/\//, 'personal hide wins over Karing fallback visibility');
+  db.prepare("UPDATE client_nodes SET subscription_visibility='show' WHERE client_id=?").run(client.id);
+  assert.match((await request(route, null, hwid)).text, /vless:\/\//);
+  assert.equal((await request(routerPath)).status,200,'personal show wins over global hide for router');
+  db.prepare("UPDATE client_nodes SET subscription_visibility='inherit' WHERE client_id=?").run(client.id);
   assert.equal((await request(routerPath)).status, 404);
   db.prepare('DELETE FROM auto_select_profiles WHERE id = ?').run(reserve.lastInsertRowid);
   db.prepare('UPDATE nodes SET hide_standalone_json = 0').run();
@@ -1146,4 +1152,37 @@ test('30-day renewal setting validates, saves, restarts its period and persists'
  db.prepare("INSERT INTO quota_reset_cycles(scope,next_at) VALUES('setting-test',1)").run();
  const before=Date.now();assert.ok(!(await request('/settings/happ-control',{traffic_renewal_controls:'1',traffic_renewal_days:'30'})).location.includes('error='));
  assert.equal(setting(),'30');assert.ok(db.prepare('SELECT next_at FROM quota_reset_cycles').get().next_at>=before+30*86400000);
+});
+
+test('personal visibility overrides global hiding in Happ and INCY while keeping complete auto pools', {timeout:30000}, async t=>{
+  const dataDir=fs.mkdtempSync(path.join(projectRoot,'.tmp-personal-visibility-'));
+  const mock=await startMock3xui();let app,db;
+  t.after(async()=>{await stopApp(app);db?.close();await new Promise(r=>mock.server.close(r));fs.rmSync(dataDir,{recursive:true,force:true});});
+  app=await startApp(dataDir);seedSubscription(dataDir,mock.port);
+  db=new Database(path.join(dataDir,'app.db'));
+  const c=db.prepare('SELECT * FROM clients').get();
+  const node1=db.prepare('SELECT id FROM nodes ORDER BY id LIMIT 1').get().id;
+  const node2=addSubscriptionNode(db,{mockPort:mock.port,name:'Finland',countryCode:'FI',countryName:'Финляндия',clientId:c.id,uuid:c.uuid,trafficGb:0});
+  db.prepare("INSERT INTO auto_select_profiles(name,node_ids,normal_node_ids,enabled) VALUES('Auto',?,?,1)").run(JSON.stringify([node1,node2]),JSON.stringify([node1,node2]));
+  const request=route=>fetch(`http://127.0.0.1:${app.port}${route}`);
+  const configs=async()=>{const r=await request('/json/portal-user?download=1');assert.equal(r.status,200);return r.json();};
+  const before=await configs();
+  const auto=before.find(x=>x.autoSelect);assert.ok(auto);
+  db.prepare('UPDATE nodes SET hide_standalone_json=1 WHERE id=?').run(node2);
+  assert.equal((await configs()).filter(x=>!x.autoSelect).length,before.filter(x=>!x.autoSelect).length-1);
+  db.prepare("UPDATE client_nodes SET subscription_visibility='show' WHERE client_id=? AND node_id=?").run(c.id,node2);
+  assert.equal((await configs()).filter(x=>!x.autoSelect).length,before.filter(x=>!x.autoSelect).length);
+  db.prepare("UPDATE client_nodes SET subscription_visibility='hide' WHERE client_id=? AND node_id=?").run(c.id,node1);
+  for(const format of ['', '&format=incy']) {
+    const payload=await (await request('/json/portal-user?download=1'+format)).json();
+    assert.equal(payload.filter(x=>!x.autoSelect).length,1,'both transports of node1 must be hidden');
+    assert.equal(payload.find(x=>x.autoSelect).autoSelect.candidates,auto.autoSelect.candidates);
+    assert.deepEqual(payload.find(x=>x.autoSelect).routing.balancers,auto.routing.balancers);
+  }
+  for (const route of ['/sub-plain/portal-user?format=plain','/sub/portal-user?raw=1']) {
+    const plain=await (await request(route)).text();
+    assert.ok(plain.includes('vless://'));
+    assert.ok(!decodeURIComponent(plain).includes('Test node'));
+    assert.ok(decodeURIComponent(plain).includes('Финляндия'));
+  }
 });

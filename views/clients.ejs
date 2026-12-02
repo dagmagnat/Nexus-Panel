@@ -1,5 +1,7 @@
 <%- include('partials_header', { pageTitle: 'Пользователи', pageSubtitle: 'Xray / Reality, подписки, лимиты и управление доступом', activePage: 'clients' }) %>
 <link rel="stylesheet" href="/css/client-pagination.css?v=20261126-3" />
+<link rel="stylesheet" href="/css/client-node-visibility.css?v=2.7.52" />
+<% const nodeVisibilityDefaults = new Set(typeof nodeVisibilityHiddenIds === "undefined" ? [] : nodeVisibilityHiddenIds); %>
 <div class="client-account-hub"><a href="/subscription-migration" class="link-btn account-hub-link">Личные кабинеты · перенос Happ / INCY</a></div>
 <%
   function flagEmojiFromCode(code) {
@@ -800,7 +802,7 @@
       <div class="checkbox-list node-list">
         <% nodes.forEach(node => { %>
           <label class="node-item" data-create-node-protocol="<%= node.inbound_protocol || '' %>" data-create-node-id="<%= node.id %>">
-            <input class="node-check" type="checkbox" name="node_ids" value="<%= node.id %>" />
+            <span class="node-access-controls"><input class="node-check" type="checkbox" name="node_ids" value="<%= node.id %>" /><%- include("partials_client_node_visibility", { nodeId: node.id, value: "inherit", defaultHidden: nodeVisibilityDefaults.has(Number(node.id)), policyOnly: false }) %></span>
             <span class="node-info">
               <strong><%- flagIcon(node.country_code, node.country_flag, node.country_name_ru || node.name, node.node_type) %><span><%= nodeName(node) %></span></strong>
               <small><%= nodeEndpointLabel(node) %></small>
@@ -1107,7 +1109,7 @@
         <div class="nodes-head node-bulk-head edit-node-bulk-head">
           <div>
             <h3>Узлы клиента</h3>
-            <p class="muted">Здесь все включённые узлы. Выберите неназначенный узел — Nexus создаст или привяжет клиента при сохранении. Снимите галочку, чтобы отключить доступ к узлу. ГБ: число — лимит, 0 — безлимит узла, пусто — общий лимит клиента.</p>
+            <p class="muted">Здесь все включённые узлы. Выберите неназначенный узел — Nexus создаст или привяжет клиента при сохранении. Снимите галочку, чтобы отключить доступ к узлу. ГБ: число — лимит, 0 — безлимит узла, пусто — общий лимит клиента. Глазок задаёт видимость узла только этому клиенту и перекрывает общее скрытие. Скрытый узел остаётся в автовыборе. Изменения применяются после сохранения.</p>
           </div>
           <div class="node-select-actions" aria-label="Быстрый выбор узлов клиента">
             <button type="button" class="btn-secondary node-select-btn" data-node-check-set="all" aria-pressed="false" onclick="event.stopPropagation(); return setClientNodeSelection(this, true)">Выбрать все</button>
@@ -1120,7 +1122,7 @@
             const nodeLabel = nodeName(node);
           %>
             <label class="node-item node-edit-row">
-              <input class="inline" type="checkbox" name="node_enabled_<%= row.node_id %>" value="1" <%= row.client_node_id && row.enabled !== 0 ? 'checked' : '' %> />
+              <span class="node-access-controls"><input class="inline" type="checkbox" name="node_enabled_<%= row.node_id %>" value="1" <%= row.client_node_id && row.enabled !== 0 ? 'checked' : '' %> /><%- include("partials_client_node_visibility", { nodeId: node.id, value: row.subscription_visibility || "inherit", defaultHidden: nodeVisibilityDefaults.has(Number(node.id)), policyOnly: Number(row.subscription_policy_only) === 1 }) %></span>
               <span class="node-info"><strong><%- flagIcon(node.country_code, node.country_flag, node.country_name_ru || node.name, node.node_type) %><span><%= nodeLabel %></span><% if (Number(row.subscription_policy_only || 0) === 1) { %><em class="transport-chip">служебный</em><% } %></strong><small><%= row.client_node_id ? (Number(row.subscription_policy_only || 0) === 1 ? 'создан Nexus для grace/лимита; скрыт из обычной подписки' : (row.enabled !== 0 ? 'узел включён' : 'узел отключён для клиента')) : 'не назначен — выберите для добавления' %> · <%= nodeEndpointLabel(node) %> · узел #<%= node.id %></small></span>
               <input class="node-gb-input" name="node_traffic_gb_<%= row.node_id %>" type="number" min="0" step="any" value="<%= row.traffic_gb ?? '' %>" placeholder="Общий лимит" />
             </label>
@@ -2131,3 +2133,5 @@ document.addEventListener('keydown', (event) => {
 <% if (clientType === 'xray') { %><script src="/js/client-transfer.js?v=1"></script><% } %>
 
 <%- include('partials_footer') %>
+
+<script src="/js/client-node-visibility.js?v=2.7.52"></script>
