@@ -1,0 +1,8 @@
+<label class="field node-tag-select">Тег узла
+  <select name="node_tag_id">
+    <option value="">Без тега</option>
+    <% for (const tag of (typeof nodeTags !== 'undefined' ? nodeTags : [])) { %>
+      <option value="<%= tag.id %>" <%= Number(currentTagId) === tag.id ? 'selected' : '' %>><%= tag.name %></option>
+    <% } %>
+  </select>
+</label>

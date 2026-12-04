@@ -1835,6 +1835,7 @@ function migrateSubscriptionDeviceLimitsOnce() {
 }
 
 initDb();
+const nodeTags = require('./lib_node_tags').createNodeTags(db);
 const portalAccess = require('./lib_portal_access').createPortalAccess({db,secret:APP_SECRET,baseUrl:getPublicSubBaseUrl});
 const { createKaringLinks, supportsKaringLink, supportsKaringProtocol } = require('./lib_karing');
 const karingLinks = createKaringLinks({ db, secret: APP_SECRET, baseUrl: getPublicSubBaseUrl,
@@ -2230,6 +2231,7 @@ function render(res, view, params = {}) {
   const workspace = res.req?.session?.workspaceId || 'main';
   const data = {
     ...params,
+    nodeTags: nodeTags.list(),
     canOpenPanelSettings: Boolean(account && access.allowsRoute(account, workspace, 'GET', '/settings')),
     canOpenPreferences: Boolean(account && access.allowsRoute(account, workspace, 'GET', '/preferences')),
     isDevelopment: !IS_PRODUCTION,
@@ -15667,7 +15669,7 @@ app.post('/settings/telegram-test', requireAuth, async (req, res) => {
 });
 
 function exportBackupPayload(req = null) {
-const tables = ['redirect_rules', 'subscription_orders', 'client_access_rotations', 'subscription_migration_devices', 'subscription_migrations', 'client_support_identities', 'client_support_grants', 'client_support_sync', 'app_users', 'app_settings', 'nodes', 'auto_select_profiles', 'client_groups', 'client_tags', 'clients', 'subscription_devices', 'client_tag_assignments', 'client_nodes', 'node_inbound_cache', 'sni_profiles', 'telegram_users', 'telegram_orders', 'telegram_tickets', 'telegram_ticket_messages', 'telegram_announcements', 'vpn_hosts', 'vpn_services', 'vpn_clients', 'vpn_jobs', 'awg_device_owners', 'awg_device_peers', 'awg_manual_links'];
+const tables = ['redirect_rules', 'subscription_orders', 'client_access_rotations', 'subscription_migration_devices', 'subscription_migrations', 'client_support_identities', 'client_support_grants', 'client_support_sync', 'app_users', 'app_settings', 'node_tags', 'nodes', 'auto_select_profiles', 'client_groups', 'client_tags', 'clients', 'subscription_devices', 'client_tag_assignments', 'client_nodes', 'node_inbound_cache', 'sni_profiles', 'telegram_users', 'telegram_orders', 'telegram_tickets', 'telegram_ticket_messages', 'telegram_announcements', 'vpn_hosts', 'vpn_services', 'vpn_clients', 'vpn_jobs', 'awg_device_owners', 'awg_device_peers', 'awg_manual_links'];
   const data = {};
   for (const table of tables) data[table] = db.prepare(`SELECT * FROM ${table}`).all();
   return {
@@ -15693,8 +15695,8 @@ function ensureAdminUserExists() {
 
 function restoreBackupPayload(payload) {
   if (!payload || payload.app !== '3xui-aggregator' || !payload.data) throw new Error('Неверный файл резервной копии');
-  const deleteTables = ['redirect_rules', 'subscription_orders', 'client_access_rotations', 'subscription_migration_devices', 'subscription_migrations', 'client_support_identities', 'client_support_grants', 'client_support_sync', 'vpn_jobs', 'vpn_clients', 'vpn_services', 'vpn_hosts', 'telegram_ticket_messages', 'telegram_tickets', 'telegram_orders', 'telegram_announcements', 'telegram_users', 'sni_profiles', 'node_inbound_cache', 'client_nodes', 'client_tag_assignments', 'subscription_devices', 'clients', 'client_tags', 'client_groups', 'auto_select_profiles', 'nodes', 'app_settings', 'app_users', 'awg_device_owners', 'awg_device_peers', 'awg_manual_links'];
-  const restoreTables = ['client_support_grants', 'client_support_sync', 'app_users', 'app_settings', 'nodes', 'redirect_rules', 'auto_select_profiles', 'client_groups', 'client_tags', 'clients', 'client_access_rotations', 'subscription_migrations', 'subscription_migration_devices', 'client_support_identities', 'subscription_devices', 'client_tag_assignments', 'client_nodes', 'node_inbound_cache', 'sni_profiles', 'telegram_users', 'telegram_orders', 'telegram_tickets', 'telegram_ticket_messages', 'telegram_announcements', 'vpn_hosts', 'vpn_services', 'vpn_clients', 'vpn_jobs', 'awg_device_owners', 'awg_device_peers', 'awg_manual_links', 'subscription_orders'];
+  const deleteTables = ['redirect_rules', 'subscription_orders', 'client_access_rotations', 'subscription_migration_devices', 'subscription_migrations', 'client_support_identities', 'client_support_grants', 'client_support_sync', 'vpn_jobs', 'vpn_clients', 'vpn_services', 'vpn_hosts', 'telegram_ticket_messages', 'telegram_tickets', 'telegram_orders', 'telegram_announcements', 'telegram_users', 'sni_profiles', 'node_inbound_cache', 'client_nodes', 'client_tag_assignments', 'subscription_devices', 'clients', 'client_tags', 'client_groups', 'auto_select_profiles', 'nodes', 'node_tags', 'app_settings', 'app_users', 'awg_device_owners', 'awg_device_peers', 'awg_manual_links'];
+  const restoreTables = ['client_support_grants', 'client_support_sync', 'app_users', 'app_settings', 'node_tags', 'nodes', 'redirect_rules', 'auto_select_profiles', 'client_groups', 'client_tags', 'clients', 'client_access_rotations', 'subscription_migrations', 'subscription_migration_devices', 'client_support_identities', 'subscription_devices', 'client_tag_assignments', 'client_nodes', 'node_inbound_cache', 'sni_profiles', 'telegram_users', 'telegram_orders', 'telegram_tickets', 'telegram_ticket_messages', 'telegram_announcements', 'vpn_hosts', 'vpn_services', 'vpn_clients', 'vpn_jobs', 'awg_device_owners', 'awg_device_peers', 'awg_manual_links', 'subscription_orders'];
   const columnCache = new Map();
   const tx = db.transaction(() => {
     for (const table of deleteTables) db.prepare(`DELETE FROM ${table}`).run();
@@ -15872,6 +15874,8 @@ app.post(['/nodes/:id/clone', '/nodes/:id/clone-remnawave'], requireAuth, (req, 
   }
 });
 
+require('./lib_node_tags').attachNodeTagRoutes({ app, requireAuth, tags: nodeTags });
+
 app.get('/nodes', requireAuth, (req, res) => {
   const nodes = db.prepare(`SELECT * FROM nodes ORDER BY ${nodeOrderSql()}`).all()
     .map(enrichNodeFlagFields)
@@ -15897,6 +15901,7 @@ app.get('/nodes', requireAuth, (req, res) => {
 
 app.post('/nodes', requireAuth, async (req, res) => {
   try {
+    const postedNodeTag = nodeTags.parseTag(req.body.node_tag_id);
     const {
       node_type,
       panel_url,
@@ -16134,6 +16139,7 @@ app.post('/nodes', requireAuth, async (req, res) => {
     db.prepare('UPDATE nodes SET reality_mlkem_hint=?, subscription_endpoint=? WHERE id=?').run(mlkemFormValue(req.body), subscriptionEndpoint, info.lastInsertRowid);
     db.prepare('UPDATE nodes SET api_connect_ip=? WHERE id=?').run(apiConnectIp, info.lastInsertRowid);
     const node = db.prepare('SELECT * FROM nodes WHERE id = ?').get(info.lastInsertRowid);
+    nodeTags.assign([node.id], postedNodeTag);
     setExpiredSupportNode(node, req.body.expired_support === '1');
     if (importedInbound) saveInboundCache(node, importedInbound);
     let sniApplyMessage = '';
@@ -16398,6 +16404,7 @@ app.get('/nodes/:id/edit', requireAuth, async (req, res) => {
 
 app.post('/nodes/:id/edit', requireAuth, async (req, res) => {
   try {
+    const postedNodeTag = req.body.node_tag_id === undefined ? undefined : nodeTags.parseTag(req.body.node_tag_id);
     const nodeId = Number(req.params.id);
     const existingNode = db.prepare('SELECT * FROM nodes WHERE id = ?').get(nodeId);
     if (!existingNode) return res.redirect('/nodes?tab=list&error=' + encodeURIComponent('Узел не найден'));
@@ -16661,6 +16668,7 @@ app.post('/nodes/:id/edit', requireAuth, async (req, res) => {
       db.prepare('UPDATE nodes SET hide_standalone_json=? WHERE id=?').run(req.body.hide_standalone_json === '1' ? 1 : 0, nodeId);
       if (Number(existingNode.hide_standalone_json) !== (req.body.hide_standalone_json === '1' ? 1 : 0)) bumpSubscriptionRevision();
     }
+    if (postedNodeTag !== undefined) nodeTags.assign([nodeId], postedNodeTag);
     const updatedNode = db.prepare('SELECT * FROM nodes WHERE id = ?').get(nodeId);
     if (normalizedNodeType === NODE_TYPE_3XUI && (Number(existingNode.allow_udp443) !== Number(updatedNode.allow_udp443) || Number(existingNode.reality_mlkem_hint) !== Number(updatedNode.reality_mlkem_hint) || existingNode.subscription_endpoint !== updatedNode.subscription_endpoint)) {
       bumpSubscriptionRevision();

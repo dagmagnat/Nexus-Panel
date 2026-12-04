@@ -3,6 +3,8 @@
     ? String(typeof nodeActiveTab !== 'undefined' ? nodeActiveTab : 'list')
     : 'list';
   const autoProfiles = Array.isArray(typeof autoSelectProfiles !== 'undefined' ? autoSelectProfiles : []) ? autoSelectProfiles : [];
+  const tagsForNodes = typeof nodeTags !== 'undefined' ? nodeTags : [];
+  const nodeTagById = new Map(tagsForNodes.map(t => [t.id,t]));
   const creatingAutoSelect = typeof autoSelectCreate !== 'undefined' && autoSelectCreate === true;
   function flagEmojiFromCode(code) {
     const cc = String(code || '').trim().toUpperCase();
@@ -94,6 +96,7 @@
     <h2><%= creatingAutoSelect ? 'Новое автоподключение' : 'Добавить узел' %></h2>
     <form id="node-create-form" method="post" action="/nodes" class="js-long-action auth-token-active" data-node-add-form data-loading-title="Сохраняю подключение" data-loading-text="Создаю новое подключение; существующие узлы и профили не заменяются.">
       <div class="form-grid">
+<%- include('partials_node_tag_select', { currentTagId: null }) %>
         <div class="field half">
           <label>Страна</label>
           <select name="country_code" required>
@@ -543,6 +546,8 @@
       <% } %>
     </div>
 
+    <%- include('partials_node_tags', { autoProfiles }) %>
+
     <% if (!nodes.length && !autoProfiles.length) { %>
       <div class="nodes-empty-state" role="status">
         <h3>Пока нет добавленных узлов</h3>
@@ -616,13 +621,14 @@
               const transportCompact = compactTransportLabel(transportLabel);
               const transportRowText = isRemnawave ? 'Remnawave API' : transportCompact;
               const activityStatus = node.last_status || 'unknown';
-              const searchText = [node.id, displayName, nodeTypeLabel, node.panel_url, node.panel_path, node.sub_base_url, node.inbound_id, transportLabel, activityStatus, node.last_error].join(' ').toLowerCase();
+              const searchText = [node.id, displayName, nodeTypeLabel, node.panel_url, node.panel_path, node.sub_base_url, node.inbound_id, transportLabel, activityStatus, node.last_error, nodeTagById.get(node.node_tag_id)?.name].join(' ').toLowerCase();
             %>
               <div
                 class="node-list-row <%= idx === 0 && !autoProfiles.length ? 'is-selected' : '' %> <%= isEnabled ? '' : 'muted-row' %>"
                 draggable="true"
                 data-node-id="<%= node.id %>"
                 data-physical-node="1"
+                data-node-tag="<%= node.node_tag_id || 'none' %>"
                 data-node-type="<%= nodeKind %>"
                 data-node-enabled="<%= isEnabled ? 'enabled' : 'disabled' %>"
                 data-node-activity="<%= activityStatus %>"
@@ -631,7 +637,7 @@
                 <button type="button" draggable="true" class="drag-handle" title="Перетащить узел" aria-label="Перетащить узел">⠿</button>
                 <button type="button" class="node-row-select" data-select-node="<%= node.id %>" data-node-edit-url="/nodes/<%= node.id %>/edit" aria-label="Открыть параметры узла <%= displayName %>" aria-controls="nodesDetailPanel" aria-expanded="false">
                   <span class="node-row-id"><%= node.id %></span>
-                  <span class="node-row-name"><strong><%- flagHtml(node.country_code, node.country_flag, node.country_name_ru || node.name, node.node_type) %><span><%= displayName %></span></strong><span class="mobile-node-summary"><span class="node-summary-enabled <%= isEnabled ? "online" : "disabled" %>">#<%= node.id %> · <%= isEnabled ? "Включён" : "Отключён" %></span><span class="node-summary-api <%= activityStatus %>" data-node-mobile-api="<%= node.id %>"><%= activityLabel(activityStatus) %></span></span></span>
+                  <span class="node-row-name"><strong><%- flagHtml(node.country_code, node.country_flag, node.country_name_ru || node.name, node.node_type) %><span><%= displayName %></span></strong><% if(nodeTagById.has(node.node_tag_id)){ const tag=nodeTagById.get(node.node_tag_id); %><small class="node-tag-badge" style="--tag-color:<%= tag.color %>"><%= tag.name %></small><% } %><span class="mobile-node-summary"><span class="node-summary-enabled <%= isEnabled ? "online" : "disabled" %>">#<%= node.id %> · <%= isEnabled ? "Включён" : "Отключён" %></span><span class="node-summary-api <%= activityStatus %>" data-node-mobile-api="<%= node.id %>"><%= activityLabel(activityStatus) %></span></span></span>
                   <span class="node-row-type"><%= nodeTypeLabel %></span>
                   <span class="transport-chip transport-chip-full" title="<%= transportRowText %>"><%= transportRowText %></span><span class="transport-chip transport-chip-mobile" title="<%= transportRowText %>"><%= transportRowText %></span>
                   <span class="badge <%= isEnabled ? 'online' : 'offline' %>"><%= isEnabled ? 'Включён' : 'Отключён' %></span>
@@ -737,6 +743,7 @@
                 </div>
               </div>
 
+              <div class="node-tag-quick"><form method="post" action="/nodes/tags"><input type="hidden" name="node_ids" value="<%= node.id %>"><%- include('partials_node_tag_select', {currentTagId: node.node_tag_id}) %><button type="submit" class="secondary">Сохранить тег</button></form></div>
               <div class="node-detail-actions node-detail-actions-top"> 
                 <form method="post" action="/clients/bulk-remove-node" class="inline-form node-remove-clients-form" onsubmit="this.elements.bulk_confirmation.value = prompt('Чтобы снять доступ у всех клиентов этого узла, введите YES'); return this.elements.bulk_confirmation.value === 'YES';">
                   <input type="hidden" name="bulk_scope" value="node" /><input type="hidden" name="bulk_node_id" value="<%= node.id %>" /><input type="hidden" name="bulk_confirmation" value="" />
@@ -947,6 +954,7 @@
 </div>
 
 <link rel="stylesheet" href="/css/node-list-controls.css?v=3">
+<link rel="stylesheet" href="/css/node-tags.css?v=1">
 <script>
 
 let nodeOrderSaving = false;
@@ -1208,6 +1216,7 @@ function updateVisibleNodesCount() {
   renderNodePagination();
 }
 
+let nodeTagFilter = 'all';
 function applyNodeFilters(options) {
   const q = String(document.getElementById('nodeSearchInput')?.value || '').trim().toLowerCase();
   const type = String(document.getElementById('nodeTypeFilter')?.value || 'all');
@@ -1219,7 +1228,8 @@ function applyNodeFilters(options) {
     const matchesState = state === 'all'
       || row.dataset.nodeEnabled === state
       || row.dataset.nodeActivity === state;
-    const visible = matchesText && matchesType && matchesState;
+    const matchesTag = nodeTagFilter === 'all' || (row.dataset.physicalNode === '1' && (row.dataset.nodeTag || 'none') === nodeTagFilter);
+    const visible = matchesText && matchesType && matchesState && matchesTag;
     row.classList.toggle('hidden-by-filter', !visible);
     if (visible && row.classList.contains('is-selected')) selectedStillVisible = true;
   });
@@ -1285,6 +1295,14 @@ function initNodeDetailsPanel() {
   });
   const close = document.getElementById('nodeDetailsClose');
   if (close) close.addEventListener('click', closeNodeDetailsPanel);
+  document.querySelectorAll('[data-node-tag-filter]').forEach(button => button.addEventListener('click', () => {
+    nodeTagFilter = button.dataset.nodeTagFilter;
+    document.querySelectorAll('[data-node-tag-filter]').forEach(b => {const active=b===button;b.classList.toggle('is-active',active);b.setAttribute('aria-pressed',String(active));});
+    applyNodeFilters();
+  }));
+  document.querySelector('[data-tag-select-all]')?.addEventListener('click', () => document.querySelectorAll('[data-node-tag-assign] input[name=node_ids]').forEach(c => c.checked=true));
+  document.querySelector('[data-tag-select-none]')?.addEventListener('click', () => document.querySelectorAll('[data-node-tag-assign] input[name=node_ids]').forEach(c => c.checked=false));
+  document.querySelector('[data-node-tag-assign]')?.addEventListener('submit', event => {if(!event.currentTarget.querySelector('input[name=node_ids]:checked')){event.preventDefault();alert('Выберите узлы для назначения тега.');}});
   ['nodeSearchInput', 'nodeTypeFilter', 'nodeStateFilter'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.addEventListener('input', applyNodeFilters);
@@ -1298,6 +1316,8 @@ function initNodeDetailsPanel() {
     if (search) search.value = '';
     if (type) type.value = 'all';
     if (state) state.value = 'all';
+    nodeTagFilter='all';
+    document.querySelectorAll('[data-node-tag-filter]').forEach(b => {const active=b.dataset.nodeTagFilter==='all';b.classList.toggle('is-active',active);b.setAttribute('aria-pressed',String(active));});
     nodeSortKey = '';
     applyNodeFilters();
   });

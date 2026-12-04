@@ -1,0 +1,30 @@
+<% const tags = typeof nodeTags !== 'undefined' ? nodeTags : []; %>
+<div class="node-tags-toolbar">
+  <div class="node-tag-filters" role="group" aria-label="Фильтр по тегу узла">
+    <button type="button" class="node-tag-filter is-active" data-node-tag-filter="all" aria-pressed="true">Все <span><%= nodes.length + autoProfiles.length %></span></button>
+    <% for (const tag of tags) { %><button type="button" class="node-tag-filter" data-node-tag-filter="<%= tag.id %>" aria-pressed="false" style="--tag-color:<%= tag.color %>"><i aria-hidden="true"></i><%= tag.name %> <span><%= tag.node_count %></span></button><% } %>
+    <button type="button" class="node-tag-filter" data-node-tag-filter="none" aria-pressed="false">Без тега <span><%= nodes.filter(n => !n.node_tag_id).length %></span></button>
+  </div>
+  <details class="node-tag-manager">
+    <summary>Управление тегами</summary>
+    <div class="node-tag-manager-body">
+      <form method="post" action="/node-tags" class="node-tag-create">
+        <label>Новый тег<input name="name" maxlength="40" required placeholder="Например: LTE, Основные, WCLOUD"></label>
+        <label>Цвет<input name="color" type="color" value="#2189ea" aria-label="Цвет нового тега"></label>
+        <button type="submit">Создать тег</button>
+      </form>
+      <form method="post" action="/nodes/tags" class="node-tag-assign" data-node-tag-assign>
+        <h3>Назначить тег узлам</h3>
+        <label>Тег<select name="node_tag_id"><option value="">Без тега — снять назначение</option><% for(const tag of tags){ %><option value="<%= tag.id %>"><%= tag.name %></option><% } %></select></label>
+        <div class="node-tag-selection-actions"><button type="button" class="secondary" data-tag-select-all>Выбрать все</button><button type="button" class="secondary" data-tag-select-none>Снять выбор</button></div>
+        <div class="node-tag-node-picker"><% for(const node of nodes){ %><label><input type="checkbox" name="node_ids" value="<%= node.id %>"><span><%= node.country_flag || '' %> <%= node.country_name_ru || node.name %><%= node.label_suffix ? ' · '+node.label_suffix : '' %> <small>#<%= node.id %></small></span></label><% } %></div>
+        <p class="hint">Тег помогает группировать узлы в панели. Доступ клиентов, подписки и автовыбор сохраняются.</p>
+        <button type="submit">Назначить выбранным узлам</button>
+      </form>
+      <% if(tags.length){ %><details class="node-tag-edit-list"><summary>Изменить или удалить тег</summary><% for(const tag of tags){ %><div class="node-tag-edit-row">
+        <form method="post" action="/node-tags/<%= tag.id %>/edit"><input name="name" value="<%= tag.name %>" required maxlength="40" aria-label="Название тега"><input type="color" name="color" value="<%= tag.color %>" aria-label="Цвет тега"><button type="submit" class="secondary">Сохранить</button></form>
+        <form method="post" action="/node-tags/<%= tag.id %>/delete" onsubmit="return confirm('Удалить тег? Узлы останутся, удалится только их связь с этим тегом.');"><button type="submit" class="danger">Удалить</button></form>
+      </div><% } %></details><% } %>
+    </div>
+  </details>
+</div>
