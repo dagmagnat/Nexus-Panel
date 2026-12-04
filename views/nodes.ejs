@@ -743,7 +743,7 @@
                 </div>
               </div>
 
-              <div class="node-tag-quick"><form method="post" action="/nodes/tags"><input type="hidden" name="node_ids" value="<%= node.id %>"><%- include('partials_node_tag_select', {currentTagId: node.node_tag_id}) %><button type="submit" class="secondary">Сохранить тег</button></form></div>
+              <div class="node-tag-quick"><form method="post" action="/nodes/tags"><input type="hidden" name="node_ids" value="<%= node.id %>"><%- include('partials_node_tag_select', {currentTagId: node.node_tag_id}) %><button type="submit" class="secondary">Сохранить тег</button></form><a href="#node-tags-manager" class="node-tag-manage-link" data-node-tags-open="create">＋ Создать тег / управление тегами</a></div>
               <div class="node-detail-actions node-detail-actions-top"> 
                 <form method="post" action="/clients/bulk-remove-node" class="inline-form node-remove-clients-form" onsubmit="this.elements.bulk_confirmation.value = prompt('Чтобы снять доступ у всех клиентов этого узла, введите YES'); return this.elements.bulk_confirmation.value === 'YES';">
                   <input type="hidden" name="bulk_scope" value="node" /><input type="hidden" name="bulk_node_id" value="<%= node.id %>" /><input type="hidden" name="bulk_confirmation" value="" />
@@ -954,7 +954,8 @@
 </div>
 
 <link rel="stylesheet" href="/css/node-list-controls.css?v=3">
-<link rel="stylesheet" href="/css/node-tags.css?v=1">
+<link rel="stylesheet" href="/css/node-tags.css?v=3">
+<script src="/js/node-tags.js?v=2" defer></script>
 <script>
 
 let nodeOrderSaving = false;

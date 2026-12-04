@@ -1,11 +1,19 @@
 <% const tags = typeof nodeTags !== 'undefined' ? nodeTags : []; %>
 <div class="node-tags-toolbar">
+  <div class="node-tags-heading">
+    <strong>Теги узлов</strong>
+    <div class="node-tags-actions">
+      <a href="#node-tags-manager" class="link-btn" data-node-tags-open="create">＋ Добавить тег</a>
+      <a href="#node-tags-manager" class="link-btn secondary" data-node-tags-open="manage">Изменить / удалить теги</a>
+    </div>
+  </div>
   <div class="node-tag-filters" role="group" aria-label="Фильтр по тегу узла">
     <button type="button" class="node-tag-filter is-active" data-node-tag-filter="all" aria-pressed="true">Все <span><%= nodes.length + autoProfiles.length %></span></button>
     <% for (const tag of tags) { %><button type="button" class="node-tag-filter" data-node-tag-filter="<%= tag.id %>" aria-pressed="false" style="--tag-color:<%= tag.color %>"><i aria-hidden="true"></i><%= tag.name %> <span><%= tag.node_count %></span></button><% } %>
     <button type="button" class="node-tag-filter" data-node-tag-filter="none" aria-pressed="false">Без тега <span><%= nodes.filter(n => !n.node_tag_id).length %></span></button>
   </div>
-  <details class="node-tag-manager">
+  <% if(!tags.length){ %><p class="hint node-tags-empty">Тегов пока нет. Нажмите «Добавить тег», затем назначьте его нужным узлам.</p><% } %>
+  <details class="node-tag-manager" id="node-tags-manager">
     <summary>Управление тегами</summary>
     <div class="node-tag-manager-body">
       <form method="post" action="/node-tags" class="node-tag-create">
@@ -21,10 +29,10 @@
         <p class="hint">Тег помогает группировать узлы в панели. Доступ клиентов, подписки и автовыбор сохраняются.</p>
         <button type="submit">Назначить выбранным узлам</button>
       </form>
-      <% if(tags.length){ %><details class="node-tag-edit-list"><summary>Изменить или удалить тег</summary><% for(const tag of tags){ %><div class="node-tag-edit-row">
+      <section class="node-tag-edit-list" tabindex="-1"><h3>Изменить или удалить теги</h3><% if(!tags.length){ %><p class="hint">Пока нет тегов для изменения или удаления. Создайте первый тег выше.</p><% } %><% for(const tag of tags){ %><div class="node-tag-edit-row">
         <form method="post" action="/node-tags/<%= tag.id %>/edit"><input name="name" value="<%= tag.name %>" required maxlength="40" aria-label="Название тега"><input type="color" name="color" value="<%= tag.color %>" aria-label="Цвет тега"><button type="submit" class="secondary">Сохранить</button></form>
-        <form method="post" action="/node-tags/<%= tag.id %>/delete" onsubmit="return confirm('Удалить тег? Узлы останутся, удалится только их связь с этим тегом.');"><button type="submit" class="danger">Удалить</button></form>
-      </div><% } %></details><% } %>
+        <form method="post" action="/node-tags/<%= tag.id %>/delete" onsubmit="return confirm('Удалить тег? Узлы останутся, удалится только их связь с этим тегом.');"><button type="submit" class="danger">Удалить тег</button></form>
+      </div><% } %></section>
     </div>
   </details>
 </div>
