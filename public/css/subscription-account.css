@@ -64,3 +64,50 @@
   .install-label { display: none; }
 }
 @media (max-width: 899px) { .install-label { display: none; } }
+
+/* Clear connection flow and a compact account overview. */
+.setup-label{display:flex;align-items:center;gap:9px;color:var(--text);font-size:13px;font-weight:650;margin:20px 0 10px}
+.setup-label>span{display:grid;place-items:center;flex:none;width:24px;height:24px;border-radius:8px;background:#2189ea20;color:#8dc6ff;font-size:12px}
+.connection-next{font-size:12px;line-height:1.65;color:var(--muted);margin:12px 0 0}
+.setup-help{margin-top:14px}.setup-help .copy-button{margin-top:10px}
+.connection-setup .platforms{margin-top:0}.connection-setup .app-choices{margin-top:0}
+@media(min-width:900px){
+ .portal-header{min-height:96px;padding-top:22px;padding-bottom:22px}
+ .portal-dock{top:22px}
+ .page-heading{margin-bottom:20px}
+ .home-layout{display:flex;flex-direction:column;gap:24px}
+ .home-summary{width:100%;display:grid;grid-template-columns:1.1fr 1.4fr;gap:18px;align-items:stretch}
+ .home-summary .attention-card{grid-column:1/-1}
+ .home-summary .expiry-card{padding:21px 24px}
+ .home-summary .quick-stats{gap:18px}
+ .home-summary .stat-link{padding:21px 24px;gap:4px;justify-content:center}
+ .home-summary .stat-link>.icon{margin-bottom:4px}
+ .home-summary .stat-link>strong{font-size:27px}
+ .home-summary .expiry-top{gap:16px}
+ .home-summary .renew-link{margin-top:14px;padding-top:12px}
+ .connection-card{width:100%;display:grid;grid-template-columns:minmax(0,1.3fr) minmax(280px,.7fr);column-gap:34px;padding:26px 30px}
+ .connection-card>.card-heading{grid-column:1/-1;padding-bottom:4px}
+ .connection-setup{min-width:0}
+ .connection-setup .setup-label:first-child{margin-top:15px}
+ .connection-card .platforms button{min-height:47px}
+ .connection-card .app-choice{min-height:68px}
+ .connection-card .connection-action-slot .connect-bar{margin-top:20px}
+ .connection-card .other-device{grid-column:2;grid-row:2;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:16px;border-top:0;border-left:1px solid var(--border);padding:14px 0 14px 30px;margin:16px 0 0}
+ .connection-card .qr-frame{width:164px;min-height:164px;padding:9px}
+ .connection-card .qr-frame img{width:146px;height:146px}
+ .connection-card .other-copy{width:100%;text-align:center;max-width:320px}
+ .connection-card .other-copy h3{font-size:16px}
+ .connection-card>.connection-help{grid-column:1/-1;margin-top:16px;padding-top:14px;border-top:1px solid var(--border)}
+ .connection-card .other-copy .copy-button,.connection-card .other-copy .share-button{width:100%;min-height:38px}
+ .connection-card .other-copy .share-button{margin-top:8px}
+ .connection-next{max-width:550px}
+ .support-line{margin-top:20px}
+ .install-label{display:inline}
+}
+@media(min-width:900px) and (max-width:1100px){
+ .connection-card{grid-template-columns:minmax(0,1fr) 270px;gap:24px;padding:24px}
+ .connection-card .other-device{padding-left:24px}
+ .install-label{display:none}
+ .home-summary .stat-link{padding:18px}
+}
+@media(max-width:899px){.connection-card>.connection-help{display:none}.setup-label{font-size:12px;margin-top:16px}.connection-next{font-size:11px}.connection-card .other-device{margin-top:20px}.setup-help{margin-bottom:4px}}

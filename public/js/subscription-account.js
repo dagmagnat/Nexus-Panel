@@ -3,7 +3,7 @@
 const $=s=>document.querySelector(s),$$=s=>Array.from(document.querySelectorAll(s));
 const status=$('#portal-status');let toastTimer;
 // Move the same controls instead of duplicating IDs or event handlers.
-const connectionBar=$('#connect-bar'),mobileDock=$('.portal-dock'),connectionCard=$('.connection-card');
+const connectionBar=$('#connect-bar'),mobileDock=$('.portal-dock'),connectionCard=$('.connection-action-slot')||$('.connection-card');
 const desktopLayout=window.matchMedia('(min-width: 900px)');
 function placeConnectionControls(){if(!connectionBar||!connectionCard||!mobileDock)return;
   if(desktopLayout.matches)connectionCard.append(connectionBar);else mobileDock.prepend(connectionBar);
@@ -45,6 +45,10 @@ function updateApp(value) {
   install.href = app.install;
   install.setAttribute('aria-label', 'Установить ' + app.label);
   const installLabel=install.querySelector('.install-label');if(installLabel)installLabel.textContent='Установить '+app.label;
+  if($('#connection-next'))$('#connection-next').textContent='Если '+app.label+' уже установлен — нажмите «Подключиться». Иначе сначала установите приложение.';
+  if($('#copy-main-connection'))$('#copy-main-connection').textContent='Скопировать подписку '+app.label;
+  if($('#copy-connection'))$('#copy-connection').setAttribute('aria-label','Скопировать подписку '+app.label);
+
   const src = '/account/connection-qr?app=' + value;
   if (qr.getAttribute('src') !== src) { qr.hidden = false; qrError.hidden = true; qr.src = src; }
   $('#connection-qr-hint').textContent = value === 'karing'
@@ -57,6 +61,7 @@ $$('[data-platform]').forEach(b=>b.addEventListener('click',()=>updatePlatform(b
 $$('[data-app]').forEach(b=>b.addEventListener('click',()=>updateApp(b.dataset.app)));
 updatePlatform(selectedPlatform);updateApp(selectedApp);
 async function copy(text,message){try{if(navigator.clipboard&&window.isSecureContext)await navigator.clipboard.writeText(text);else{const field=document.createElement('textarea');field.value=text;field.className='sr-only';document.body.append(field);field.focus();field.select();const ok=document.execCommand('copy');field.remove();if(!ok)throw Error('copy');}toast(message||'Скопировано');return true;}catch{toast('Не удалось скопировать. Нажмите и удерживайте кнопку подключения, чтобы скопировать ссылку.');return false;}}
+$('#copy-main-connection')?.addEventListener('click',()=>copy(copyValue(selectedApp),'Подписка '+apps[selectedApp].label+' скопирована. Добавьте её в приложении.'));
 $('#copy-connection').addEventListener('click',()=>copy(copyValue(selectedApp), selectedApp === 'karing' ? 'Ссылка скопирована. При импорте в Karing включите X-HWID.' : 'Ключ скопирован. Импортируйте его в '+apps[selectedApp].label+'.'));
 $('#share-connection').addEventListener('click',async()=>{const text=appLink(selectedApp).getAttribute('href');if(navigator.share){try{await navigator.share({title:document.title,text});}catch(e){if(e.name!=='AbortError')await copy(text,'Ключ скопирован — отправьте его на другое устройство.');}}else await copy(text,'Ключ скопирован — отправьте его на другое устройство.');});
 $$('[data-payment-copy]').forEach(b=>b.addEventListener('click',()=>copy(b.dataset.paymentCopy,'Скопировано: '+b.dataset.paymentCopy)));
