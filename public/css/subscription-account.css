@@ -24,3 +24,43 @@
   .app-choices:has([data-app=karing]) .choice-dot { display: none; }
   .app-choices:has([data-app=karing]) strong { font-size: 12px; }
 }
+
+/* Desktop account: navigation belongs beside the header; connection stays with its settings. */
+@media (min-width: 900px) {
+  :root { --dock-height: 0px; }
+  body[data-view] { --dock-height: 0px; }
+  .portal-shell { width: min(100%, 1280px); padding: 0 40px 32px; }
+  .portal-header { min-height: 108px; padding: 26px 0 28px; padding-right: 620px; }
+  .portal-header > .header-label { display: none; }
+  .portal-dock { position: absolute; top: 26px; bottom: auto; left: 50%; transform: none;
+    margin-left: -600px; width: 1200px; padding: 0; border: 0; border-radius: 0;
+    background: none; box-shadow: none; backdrop-filter: none; pointer-events: none; }
+  .bottom-nav { margin-left: auto; width: 568px; display: flex; padding: 5px;
+    border: 1px solid var(--border); border-radius: 15px; background: var(--surface); pointer-events: auto; }
+  .bottom-nav a { flex: 1; min-height: 43px; flex-direction: row; gap: 8px; padding: 8px 12px; font-size: 13px; }
+  .bottom-nav .icon { width: 19px; height: 19px; }
+  .bottom-nav a[aria-current=page] { background: #2189ea20; }
+  .bottom-nav a[aria-current=page]:before { display: none; }
+  .home-layout { grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 24px; }
+  .home-summary { gap: 20px; }
+  .connection-card { padding: 26px; }
+  .connection-card .connect-bar { margin: 20px 0 0; padding: 0; }
+  .connect-bar { pointer-events: auto; }
+  .install-button { width: auto; padding: 0 14px; gap: 8px; display: flex; font-size: 12px; }
+  .install-label { white-space: nowrap; }
+  .connect-button { min-height: 50px; }
+  body[data-view=shop] .portal-dock .shop-bar { display: none; }
+  .support-line { margin-top: 24px; }
+  .toast { bottom: 28px; }
+  .other-device { grid-template-columns: 152px minmax(0, 1fr); gap: 22px; }
+  .qr-frame { width: 152px; min-height: 152px; }
+  .qr-frame img { width: 136px; height: 136px; }
+}
+@media (min-width: 900px) and (max-width: 1279px) {
+  .portal-header { padding-right: 550px; }
+  .portal-dock { left: 40px; right: 40px; margin-left: 0; width: auto; }
+  .bottom-nav { width: 520px; }
+  .bottom-nav a { padding-inline: 8px; }
+  .install-label { display: none; }
+}
+@media (max-width: 899px) { .install-label { display: none; } }

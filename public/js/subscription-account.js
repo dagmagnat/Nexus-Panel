@@ -2,6 +2,14 @@
 'use strict';
 const $=s=>document.querySelector(s),$$=s=>Array.from(document.querySelectorAll(s));
 const status=$('#portal-status');let toastTimer;
+// Move the same controls instead of duplicating IDs or event handlers.
+const connectionBar=$('#connect-bar'),mobileDock=$('.portal-dock'),connectionCard=$('.connection-card');
+const desktopLayout=window.matchMedia('(min-width: 900px)');
+function placeConnectionControls(){if(!connectionBar||!connectionCard||!mobileDock)return;
+  if(desktopLayout.matches)connectionCard.append(connectionBar);else mobileDock.prepend(connectionBar);
+}
+placeConnectionControls();desktopLayout.addEventListener('change',placeConnectionControls);
+
 function toast(text){status.textContent=text;status.classList.add('visible');clearTimeout(toastTimer);toastTimer=setTimeout(()=>status.classList.remove('visible'),4200);}
 function preference(key,value){try{if(value===undefined)return localStorage.getItem('aero-portal-'+key);localStorage.setItem('aero-portal-'+key,value);}catch{}}
 const apps = {
@@ -36,6 +44,7 @@ function updateApp(value) {
   const install = $('#install-app');
   install.href = app.install;
   install.setAttribute('aria-label', 'Установить ' + app.label);
+  const installLabel=install.querySelector('.install-label');if(installLabel)installLabel.textContent='Установить '+app.label;
   const src = '/account/connection-qr?app=' + value;
   if (qr.getAttribute('src') !== src) { qr.hidden = false; qrError.hidden = true; qr.src = src; }
   $('#connection-qr-hint').textContent = value === 'karing'
