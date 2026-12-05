@@ -24,9 +24,9 @@
   function termText(client) {
     if (client.deadline_mode === 'minute') return `${Math.max(0, Math.ceil((Number(client.expiry_time) - Date.now()) / 60000))}/${client.issued_duration_minutes} мин.`;
     const left = Number(daysLeft(client.expiry_time));
-    const total = Number(client.duration_days || 0);
+    const total = Number(client.issued_duration_days || 0);
     if (!Number.isFinite(left)) return '∞';
-    if (total > 0 && total > left) return `${left}/${total} дн.`;
+    if (total > 0) return `${left}/${total} дн.`;
     return `${left} дн.`;
   }
   function dateText(ts) {
