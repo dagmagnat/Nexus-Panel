@@ -12738,6 +12738,7 @@ async function collectAllClientUsageFromNodes() {
             if (errors.length < 8) errors.push(`${getNodePublicName(node)}: не найден удалённый клиент ID ${row.client_id}`);
             continue;
           }
+          clientInactivity.noteActivity(row.client_id,user.userTraffic?.onlineAt || user.onlineAt || '');
           try { await nodeTraffic.syncMapping(node, user, row); }
           catch (usageError) { errors.push(`${getNodePublicName(node)}: ${usageError.message}`); }
           const latest = db.prepare('SELECT * FROM client_nodes WHERE id = ?').get(row.id);
@@ -18145,6 +18146,7 @@ app.post('/clients/:id/toggle', requireAuth, async (req, res) => {
 
     const enabled = client.enabled === 1 ? 0 : 1;
     db.prepare('UPDATE clients SET enabled = ? WHERE id = ?').run(enabled, clientId);
+    if (enabled) clientInactivity.manuallyEnabled(clientId);
 
     const updatedClient = db.prepare('SELECT * FROM clients WHERE id = ?').get(clientId);
     await updateClientEverywhere(updatedClient, { enabled: Boolean(enabled) });
@@ -20198,6 +20200,39 @@ const subscriptionBilling = require('./lib_subscription_billing').createBilling(
   syncClient:async id=>{const client=db.prepare('SELECT * FROM clients WHERE id=?').get(id);const result=await updateClientEverywhere(client,{expiry_time:client.expiry_time,duration_days:client.duration_days,device_limit:client.device_limit});if(result.failed)throw Error('Срок сохранён; не удалось синхронизировать узлов: '+result.failed+'. Повторите синхронизацию заказа.');}
 });
 const clientIssuedTerms = require('./lib_client_issued_term').createIssuedTerms(db);
+const clientInactivity = require('./lib_client_inactivity').createClientInactivity({
+  db, inspect: inspectClientInactivity,
+  sync: client => updateClientEverywhere(client, { enabled: false })
+});
+
+async function inspectClientInactivity(client, cache) {
+  const rows = db.prepare(`SELECT n.*,cn.remote_uuid,cn.remote_email FROM client_nodes cn JOIN nodes n ON n.id=cn.node_id
+    WHERE cn.client_id=? AND cn.enabled<>0 AND n.enabled<>0`).all(client.id);
+  if (!rows.length) return { checked: false };
+  let last = 0;
+  for (const node of rows) {
+    // Automatic suspension requires authoritative historical activity. Do not
+    // infer a month offline from an unavailable/unsupported provider or HWID refresh.
+    if (!isRemnawaveNode(node)) return { checked: false };
+    const key = createHash('sha256').update(JSON.stringify([normalizeRemnawaveBaseUrl(node.panel_url),getRemnawaveApiHeaders(node)])).digest('hex');
+    if (!cache.has(key)) cache.set(key,listRemnawaveUsers(node,15000));
+    const users = await cache.get(key);
+    const user = users.find(u => sameText(getRemnawaveUserRemoteId(u),node.remote_uuid)
+      || sameText(u.vlessUuid,client.uuid) || sameText(u.username,node.remote_email || client.login));
+    if (!user) return { checked: false };
+    const ms = Date.parse(user.userTraffic?.onlineAt || user.onlineAt || '');
+    if (Number.isFinite(ms) && ms > Date.now()+30000) return { checked: false };
+    if (Number.isFinite(ms)) last = Math.max(last,ms);
+  }
+  return { checked:true,lastOnlineAt:last || '',active:last>0 && Date.now()-last<120000 };
+}
+
+async function scheduleClientInactivity() {
+  try {
+    const result = await clientInactivity.sweep();
+    if (result.disabled || result.deferred) console.log('Client inactivity:',JSON.stringify(result));
+  } catch (e) { console.error('Client inactivity:',e.message); }
+}
 require('./lib_subscription_migration_routes').attachSubscriptionMigrationRoutes({
   app, db, migration: subscriptionMigration, karingLinks, routerNodes: listRouterNodeLinks,
   shortPortalUrl: portalAccess.shortUrl, requireAuth, render,
@@ -21563,6 +21598,8 @@ const nexusServer = app.listen(PORT, '0.0.0.0', () => {
   setTimeout(scheduleSupportReconcile, 2000).unref();
   setTimeout(scheduleAwgDeviceReconcile,2500).unref();
   setInterval(scheduleAwgDeviceReconcile,30000).unref();
+  setTimeout(scheduleClientInactivity,45000).unref();
+  setInterval(scheduleClientInactivity,600000).unref();
   setTimeout(scheduleQuotaRenewal,15000).unref();
   setInterval(scheduleQuotaRenewal,60000).unref();
   // Accounting and quota enforcement must continue with no browser open.
