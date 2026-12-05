@@ -2,6 +2,7 @@
 <link rel="stylesheet" href="/css/client-pagination.css?v=20261126-3" />
 <link rel="stylesheet" href="/css/client-node-visibility.css?v=2.7.52" />
 <link rel="stylesheet" href="/css/client-last-online.css?v=20261205-1" />
+<link rel="stylesheet" href="/css/client-device-actions.css?v=20261205-1" />
 <script src="/js/client-last-online.js?v=20261205-1" defer></script>
 <% const nodeVisibilityDefaults = new Set(typeof nodeVisibilityHiddenIds === "undefined" ? [] : nodeVisibilityHiddenIds); %>
 <div class="client-account-hub"><a href="/subscription-migration" class="link-btn account-hub-link">Личные кабинеты · перенос Happ / INCY</a></div>
@@ -1226,21 +1227,23 @@
     <div class="modal-card device-details-card" onclick="event.stopPropagation()">
       <button type="button" class="modal-close" onclick="hideModalById('deviceDetails-<%= client.id %>')">×</button>
       <div class="device-details-head">
-        <div>
+        <div class="device-details-intro">
           <h2>Устройства клиента</h2>
           <p class="muted">Это регистрации приложений после обновления подписки, а не список одновременных подключений. Один телефон в разных приложениях может занимать несколько мест.</p>
+          <p class="muted device-details-account"><%= client.login %> · <strong><%= clientDeviceUsage(client) %></strong></p>
+        </div>
+        <div class="device-details-actions">
           <form method="post" action="/clients/<%= client.id %>/rotate-access" onsubmit="return confirm('Полностью перевыпустить доступ только этому клиенту? Все старые ссылки, VLESS и AWG-ключи перестанут работать. Потребуется добавить новую подписку. При ошибке отзыва доступ останется отключённым до повторного запуска.')">
             <button type="submit" class="btn-danger">Перевыпустить ссылку и все ключи</button>
           </form>
-          <% if (client.awg_devices_enabled) { %><form method="post" action="/clients/<%= client.id %>/devices/create"><button type="submit" class="secondary">Создать ссылку устройства без HWID</button></form><% } %>
-          <p class="muted"><%= client.login %> · <strong><%= clientDeviceUsage(client) %></strong></p>
-        </div>
-        <% if ((client.devices || []).length) { %>
+          <% if ((client.devices || []).length) { %>
           <form method="post" action="/clients/<%= client.id %>/devices/reset" onsubmit="return confirm('Сбросить все зарегистрированные устройства этого клиента?')">
             <input type="hidden" name="back" value="/clients?q=<%= encodeURIComponent(client.login || '') %>&edit=<%= client.id %>" />
             <button type="submit" class="btn-danger">Очистить список устройств</button>
           </form>
-        <% } %>
+          <% } %>
+          <% if (client.awg_devices_enabled) { %><form class="device-manual-link-action" method="post" action="/clients/<%= client.id %>/devices/create"><button type="submit" class="secondary">Создать ссылку устройства без HWID</button></form><% } %>
+        </div>
       </div>
 
       <% if (!(client.devices || []).length) { %>
