@@ -912,9 +912,9 @@
           '<div><span>Сейчас в сети</span><strong>' + htmlEscapeClientModal(connectedText) + '</strong></div>' +
           '<div><span>Последний раз в сети</span><strong>' + htmlEscapeClientModal(lastOnlineText) + '</strong></div>' +
           '<div><span>Действует до</span><strong>' + htmlEscapeClientModal(c.expiryText || '∞') + '</strong></div>' +
-          '<div><span>Осталось</span><strong>' + htmlEscapeClientModal(c.daysLeft) + ' дн.</strong></div>' +
+          '<div><span>Осталось</span><strong>' + htmlEscapeClientModal(c.remainingText || (c.daysLeft + ' дн.')) + '</strong></div>' +
           '<div><span>Трафик</span><strong>' + htmlEscapeClientModal(trafficText) + '</strong></div>' +
-          '<div><span>Лимит дней</span><strong>' + htmlEscapeClientModal(c.durationDays || '∞') + '</strong></div>' +
+          '<div><span>Выданный срок</span><strong>' + htmlEscapeClientModal(c.issuedTermText || '—') + '</strong></div>' +
           '<div><span>Лимит IP</span><strong>' + htmlEscapeClientModal(limitIpText) + '</strong></div>' +
           '<div><span>Устройства</span><strong>' + htmlEscapeClientModal(devices.length) + ' / ' + htmlEscapeClientModal(deviceLimitText) + '</strong></div>' +
           '<div><span>' + (onlineContext ? 'Узлов с недавней активностью' : 'Узлов') + '</span><strong>' + htmlEscapeClientModal(onlineContext ? cleanNodes.length : (c.nodeCount || 0)) + '</strong></div>' +

@@ -1,3 +1,4 @@
+const clientDeadlines = require('./lib_client_deadlines');
 require('dotenv').config({ path: process.env.DOTENV_CONFIG_PATH || '.env' });
 const express = require('express');
 const session = require('express-session');
@@ -2719,12 +2720,12 @@ function isClientActivationPending(clientRow) {
 }
 
 function expiryAfterActivationDays(days, startedAt = Date.now()) {
-  const n = Math.max(0, Number(days || 0));
-  const base = normalizeEpochMillis(startedAt) || Date.now();
-  return Number.isFinite(n) && n > 0 ? base + Math.ceil(n) * 24 * 60 * 60 * 1000 : 0;
+  return clientDeadlines.afterDays(days, normalizeEpochMillis(startedAt) || Date.now());
 }
 
 function clientTermForEdit(client, body, deviceCount, now = Date.now()) {
+  const minutes = clientDeadlines.minutesFromForm(body);
+  if (minutes !== null) return { days: 0, startOnActivation: 0, expiry: clientDeadlines.afterMinutes(minutes, now), minutes };
   const raw = String(body.duration_days ?? '').trim();
   const days = raw === '' ? Number(client.duration_days || 0) : Number(raw);
   if (!Number.isSafeInteger(days) || days < 0 || days > 36500) throw new Error('Срок должен быть целым числом от 0 до 36500 дней.');
@@ -3769,7 +3770,7 @@ function buildHappInfoText(clientRow, subscriptionUserInfo = '') {
     ip_usage: getClientDeviceUsageText(clientRow),
     traffic_usage: formatClientTrafficUsageFromUserInfo(subscriptionUserInfo),
     days_left: getDaysLeftText(expiryMs),
-    expiry_date: expiryMs > 0 ? new Date(expiryMs).toLocaleDateString('ru-RU') : '∞',
+    expiry_date: expiryMs > 0 ? new Date(expiryMs).toLocaleDateString('ru-RU', { timeZone: 'Europe/Moscow' }) : '∞',
     support_note: getEffectiveSubscriptionSupportNote(clientRow)
   };
 
@@ -9683,14 +9684,7 @@ function durationDaysFromRemoteClient(rc, existingClient = null) {
 }
 
 function expiryAtMidnightAfterDays(days, baseMs = Date.now()) {
-  const n = Math.max(0, Number(days || 0));
-  if (!Number.isFinite(n) || n <= 0) return 0;
-
-  const base = normalizeEpochMillis(baseMs) || Date.now();
-  const d = new Date(base);
-  d.setDate(d.getDate() + Math.ceil(n));
-  d.setHours(0, 0, 0, 0);
-  return d.getTime();
+  return clientDeadlines.afterDays(days, normalizeEpochMillis(baseMs) || Date.now());
 }
 
 
@@ -10372,6 +10366,7 @@ function formatSubscriptionExpiry(expiryTimeMs) {
   const expiry = normalizeEpochMillis(expiryTimeMs || 0);
   if (!expiry) return 'Без срока';
   return new Intl.DateTimeFormat('ru-RU', {
+    timeZone: 'Europe/Moscow',
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',
@@ -13104,7 +13099,7 @@ function formatRuDateTime(value, fallback = '—') {
   if (!raw) return fallback;
   const date = new Date(raw);
   if (!Number.isFinite(date.getTime())) return raw;
-  return date.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  return date.toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
 function markClientSeenOnline(clientId, when = new Date()) {
@@ -17140,14 +17135,15 @@ app.post('/clients', requireAuth, async (req, res) => {
 
     const cleanLimitIp = Math.max(0, Number(limit_ip ?? 0));
     const cleanDeviceLimit = Math.max(0, Number(device_limit ?? 1));
-    const cleanDurationDays = Math.max(0, Number(duration_days || 0));
+    const testMinutes = clientDeadlines.minutesFromForm(req.body);
+    const cleanDurationDays = testMinutes !== null ? 0 : Math.max(0, Number(duration_days || 0));
     if (!Number.isSafeInteger(cleanDurationDays) || cleanDurationDays > 36500) throw new Error('Срок должен быть целым числом от 0 до 36500 дней.');
     const cleanTrafficGb = Math.max(0, Number(traffic_gb || 0));
     const totalGbBytes = toTotalGbBytes(cleanTrafficGb);
     const groupId = normalizeClientGroupId(req.body.group_id);
     const startOnActivation = !routerProfile && req.body.start_on_activation === '1' && cleanDurationDays > 0 ? 1 : 0;
 
-    const expiryTime = startOnActivation
+    const expiryTime = testMinutes !== null ? clientDeadlines.afterMinutes(testMinutes) : startOnActivation
       ? 0
       : cleanDurationDays > 0
       ? expiryAtMidnightAfterDays(cleanDurationDays)
@@ -17163,7 +17159,8 @@ app.post('/clients', requireAuth, async (req, res) => {
     `).run(cleanLogin, cleanDisplayName, uuid, subSlug, cleanDurationDays, cleanTrafficGb, cleanLimitIp, cleanDeviceLimit, expiryTime, startOnActivation, cleanComment, groupId);
 
     const clientId = clientInfo.lastInsertRowid;
-    clientIssuedTerms.record(clientId, cleanDurationDays, 'create');
+    if (testMinutes !== null) clientIssuedTerms.recordMinutes(clientId, testMinutes);
+    else clientIssuedTerms.record(clientId, cleanDurationDays, 'create');
     replaceClientTags(clientId, req.body.tag_ids);
 
     const createdClient = db.prepare('SELECT * FROM clients WHERE id = ?').get(clientId);
@@ -17408,7 +17405,7 @@ app.post('/clients/bulk-change', requireAuth, async (req, res) => {
             if (!client) return null;
             const pending = isClientActivationPending(client);
             const expiry = date ? expiryDate : days !== null && client.expiry_time > 0
-              ? Math.max(client.expiry_time, now) + days * dayMs : client.expiry_time;
+              ? expiryAtMidnightAfterDays(days, Math.max(client.expiry_time, now)) : client.expiry_time;
             const duration = days !== null && pending ? Number(client.duration_days) + days : client.duration_days;
             update.run(groupValue ? groupId : client.group_id, devices ?? client.device_limit, expiry, duration,
               date && pending ? 0 : client.start_on_activation, globalDisable ? 0 : client.enabled, id);
@@ -17688,7 +17685,7 @@ app.get('/clients/:id/summary.json', requireAuth, async (req, res) => {
     } else if (daysLeft !== null && daysLeft <= 7) {
       statusKey = 'warning';
       statusLabel = 'Скоро закончится';
-      statusText = `Срок доступа скоро закончится: осталось ${daysLeft} дн.`;
+      statusText = client.deadline_mode === 'minute' ? `Тест закончится через ${Math.max(0, Math.ceil((expiryMs - nowMs) / 60000))} мин.` : `Срок доступа скоро закончится: осталось ${daysLeft} дн.`;
     }
 
     const mappings = db.prepare(`
@@ -17764,7 +17761,7 @@ app.get('/clients/:id/summary.json', requireAuth, async (req, res) => {
         uuid: client.uuid || '',
         comment: secondary || comment || '',
         createdAt: client.created_at || '',
-        createdText: client.created_at ? new Date(client.created_at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—',
+        createdText: client.created_at ? new Date(client.created_at).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—',
         lastOnlineAt: realtime.lastOnlineAt || '',
         lastOnlineText: formatRuDateTime(realtime.lastOnlineAt, 'Нет данных'),
         connectedNow: realtime.connected === true,
@@ -17772,8 +17769,10 @@ app.get('/clients/:id/summary.json', requireAuth, async (req, res) => {
         statusKey,
         statusLabel,
         statusText,
-        expiryText: isClientActivationPending(client) ? 'После активации устройства' : expiryMs > 0 ? new Date(expiryMs).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '∞',
+        expiryText: isClientActivationPending(client) ? 'После активации устройства' : expiryMs > 0 ? new Date(expiryMs).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '∞',
         daysLeft: daysLeft === null ? '∞' : daysLeft,
+        remainingText: client.deadline_mode === 'minute' ? Math.max(0, Math.ceil((expiryMs - nowMs) / 60000)) + ' мин.' : daysLeft === null ? '∞' : daysLeft + ' дн.',
+        issuedTermText: client.deadline_mode === 'minute' ? client.issued_duration_minutes + ' мин.' : client.issued_duration_days > 0 ? client.issued_duration_days + ' дн.' : '—',
         durationDays: client.duration_days || 0,
         trafficGb: client.traffic_gb || 0,
         limitIp: client.limit_ip ?? 0,
@@ -18002,7 +18001,7 @@ app.post('/clients/:id/edit', requireAuth, async (req, res) => {
     const limitIp = Math.max(0, Number(req.body.limit_ip ?? client.limit_ip ?? 0));
     const deviceLimit = Math.max(0, Number(req.body.device_limit ?? client.device_limit ?? 1));
     const rawDurationDays = String(req.body.duration_days ?? '').trim();
-    const durationWasChanged = rawDurationDays !== '';
+    const durationWasChanged = rawDurationDays !== '' || String(req.body.duration_minutes ?? '').trim() !== '';
     const term = clientTermForEdit(client, req.body, countSubscriptionDevices(client.id));
     const durationDays = term.days;
     const trafficGb = Math.max(0, Number(req.body.traffic_gb ?? client.traffic_gb ?? 0));
@@ -18026,7 +18025,8 @@ app.post('/clients/:id/edit', requireAuth, async (req, res) => {
       SET login = ?, display_name = ?, limit_ip = ?, device_limit = ?, duration_days = ?, traffic_gb = ?, expiry_time = ?, comment = ?, group_id = ?, start_on_activation = ?
       WHERE id = ?
     `).run(login, displayName, limitIp, deviceLimit, durationDays, trafficGb, expiryTime, comment, groupId, term.startOnActivation, clientId);
-    if (rawDurationDays !== '') clientIssuedTerms.record(clientId, durationDays, 'edit');
+    if (term.minutes !== undefined) clientIssuedTerms.recordMinutes(clientId, term.minutes);
+    else if (rawDurationDays !== '') clientIssuedTerms.record(clientId, durationDays, 'edit');
     replaceClientTags(clientId, req.body.tag_ids);
 
     const updatedClient = db.prepare('SELECT * FROM clients WHERE id = ?').get(clientId);
@@ -20645,7 +20645,7 @@ function formatClientAccess(client) {
   const hasExpiry = Number.isFinite(expiry) && expiry > 0;
   const active = client.enabled !== 0 && (!hasExpiry || expiry > now);
   const leftDays = !hasExpiry ? '∞' : Math.max(0, Math.ceil((expiry - now) / 86400000));
-  const expiryText = !hasExpiry ? '∞' : new Date(expiry).toLocaleString('ru-RU');
+  const expiryText = !hasExpiry ? '∞' : new Date(expiry).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' });
   const jsonUrl = buildPublicJsonUrl(client.sub_slug);
   const subUrl = buildPublicSubUrl(client.sub_slug);
   const happUrl = buildPublicHappUrl(client.sub_slug);
