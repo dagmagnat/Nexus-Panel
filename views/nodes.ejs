@@ -77,6 +77,7 @@
   <div class="alert err"><%= error %></div>
 <% } %>
 
+<div class="nodes-page-toolbar">
 <div class="desktop-page-tabs" data-page-tabs="nodes">
   <button type="button" class="<%= activeNodeTab === 'list' ? 'is-active' : '' %>" data-tab-target="list">Список узлов</button>
   <button type="button" class="<%= activeNodeTab === 'add' ? 'is-active' : '' %>" data-tab-target="add">Добавить узел</button>
@@ -90,6 +91,39 @@
   <a href="/nodes?tab=add&amp;create=auto_select#node-create-form" data-create-auto-select>＋ Автоподключение</a>
   <a href="/nodes?tab=help" class="<%= activeNodeTab === 'help' ? 'is-active' : '' %>">Подсказка</a>
 </nav>
+<% if (nodes.length || autoProfiles.length) { %>
+        <div class="nodes-modern-toolbar" role="search">
+          <label class="nodes-search-field" for="nodeSearchInput">
+            <span aria-hidden="true">⌕</span>
+            <input id="nodeSearchInput" type="search" placeholder="Поиск узлов…" aria-label="Поиск по названию, ID или URL" autocomplete="off" />
+          </label>
+          <div class="nodes-filter-group" aria-label="Фильтры узлов">
+            <label class="nodes-filter-field nodes-filter-type">
+              <span>Тип</span>
+              <select id="nodeTypeFilter" aria-label="Тип узла">
+                <option value="all">Все типы</option>
+                <option value="3xui">3x-ui</option>
+                <option value="remnawave">Remnawave</option>
+                <option value="auto_select">Автовыбор</option>
+              </select>
+            </label>
+            <label class="nodes-filter-field nodes-filter-state">
+              <span>Статус</span>
+              <select id="nodeStateFilter" aria-label="Статус узла">
+                <option value="all">Все статусы</option>
+                <option value="enabled">Включён</option>
+                <option value="disabled">Отключён</option>
+                <option value="online">online</option>
+                <option value="offline">offline</option>
+              </select>
+            </label>
+            <button type="button" class="secondary nodes-reset-filter" id="nodeResetFilters" title="Сбросить фильтры" aria-label="Сбросить фильтры"><span aria-hidden="true">↻</span></button>
+            <label class="nodes-filter-field nodes-sort-mobile"><span>Сортировка</span><select id="nodeSortSelect" aria-label="Сортировка узлов"><option value="">Порядок подписки</option><% for (const [key, label] of [['type','Тип'],['transport','Транспорт'],['enabled','Статус'],['activity','Активность']]) { %><option value="<%= key %>:asc"><%= label %> ↑</option><option value="<%= key %>:desc"><%= label %> ↓</option><% } %></select></label>
+          </div>
+        </div>
+<% } %>
+</div>
+<span id="nodeOrderStatus" class="nodes-order-status" role="status" aria-live="polite"></span>
 
 <div class="grid">
   <section class="card span-12 tab-panel <%= activeNodeTab === 'add' ? 'is-active' : '' %>" data-tab-panel="add">
@@ -507,45 +541,6 @@
   </section>
 
   <section class="card span-12 tab-panel nodes-modern-card <%= !nodes.length && !autoProfiles.length ? 'nodes-empty-card' : '' %> <%= activeNodeTab === 'list' ? 'is-active' : '' %>" data-tab-panel="list">
-    <div class="nodes-modern-head">
-      <div class="section-title-row nodes-order-title">
-        <h2>Список узлов <span class="count-chip"><%= nodes.length + autoProfiles.length %></span></h2>
-        <small class="hint">Активность проверяет API панели, не VPN-handshake и не выход в интернет.</small>
-        <% if (nodes.length || autoProfiles.length) { %><span id="nodeOrderStatus" class="muted">Перетащи ⠿ на ПК или используй ↑/↓ на телефоне, чтобы изменить порядок в приложении</span><% } %>
-      </div>
-      <% if (nodes.length || autoProfiles.length) { %>
-        <div class="nodes-modern-toolbar" role="search">
-          <label class="nodes-search-field" for="nodeSearchInput">
-            <span aria-hidden="true">⌕</span>
-            <input id="nodeSearchInput" type="search" placeholder="Поиск по названию, ID или URL..." autocomplete="off" />
-          </label>
-          <div class="nodes-filter-group" aria-label="Фильтры узлов">
-            <label class="nodes-filter-field nodes-filter-type">
-              <span>Тип</span>
-              <select id="nodeTypeFilter">
-                <option value="all">Все</option>
-                <option value="3xui">3x-ui</option>
-                <option value="remnawave">Remnawave</option>
-                <option value="auto_select">Автовыбор</option>
-              </select>
-            </label>
-            <label class="nodes-filter-field nodes-filter-state">
-              <span>Статус</span>
-              <select id="nodeStateFilter">
-                <option value="all">Все</option>
-                <option value="enabled">Включён</option>
-                <option value="disabled">Отключён</option>
-                <option value="online">online</option>
-                <option value="offline">offline</option>
-              </select>
-            </label>
-            <button type="button" class="secondary nodes-reset-filter" id="nodeResetFilters" title="Сбросить фильтры" aria-label="Сбросить фильтры"><span aria-hidden="true">↻</span></button>
-            <label class="nodes-filter-field nodes-sort-mobile"><span>Сортировка</span><select id="nodeSortSelect" aria-label="Сортировка узлов"><option value="">Порядок подписки</option><% for (const [key, label] of [['type','Тип'],['transport','Транспорт'],['enabled','Статус'],['activity','Активность']]) { %><option value="<%= key %>:asc"><%= label %> ↑</option><option value="<%= key %>:desc"><%= label %> ↓</option><% } %></select></label>
-          </div>
-        </div>
-      <% } %>
-    </div>
-
     <%- include('partials_node_tags', { autoProfiles }) %>
 
     <% if (!nodes.length && !autoProfiles.length) { %>
@@ -955,6 +950,7 @@
 
 <link rel="stylesheet" href="/css/node-list-controls.css?v=3">
 <link rel="stylesheet" href="/css/node-tags.css?v=3">
+<link rel="stylesheet" href="/css/nodes-compact.css?v=20261205-1">
 <script src="/js/node-tags.js?v=2" defer></script>
 <script>
 
@@ -1064,11 +1060,14 @@ function renderNodePagination() {
   const end = total ? Math.min(start + pageSize, total) : 0;
   getNodeRows().forEach(row => {
     row.classList.remove('hidden-by-page');
-    row.style.removeProperty('display');
+    row.hidden = row.classList.contains('hidden-by-filter');
+    if (row.hidden) row.style.setProperty('display', 'none', 'important');
+    else row.style.removeProperty('display');
   });
   rows.forEach((row, index) => {
     const hide = index < start || index >= end;
     row.classList.toggle('hidden-by-page', hide);
+    row.hidden = hide;
     if (hide) row.style.setProperty('display', 'none', 'important');
     else row.style.removeProperty('display');
   });

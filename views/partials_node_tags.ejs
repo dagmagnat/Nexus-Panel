@@ -1,16 +1,15 @@
 <% const tags = typeof nodeTags !== 'undefined' ? nodeTags : []; %>
 <div class="node-tags-toolbar">
-  <div class="node-tags-heading">
-    <strong>Теги узлов</strong>
-    <div class="node-tags-actions">
-      <a href="#node-tags-manager" class="link-btn" data-node-tags-open="create">＋ Добавить тег</a>
-      <a href="#node-tags-manager" class="link-btn secondary" data-node-tags-open="manage">Изменить / удалить теги</a>
-    </div>
-  </div>
   <div class="node-tag-filters" role="group" aria-label="Фильтр по тегу узла">
     <button type="button" class="node-tag-filter is-active" data-node-tag-filter="all" aria-pressed="true">Все <span><%= nodes.length + autoProfiles.length %></span></button>
     <% for (const tag of tags) { %><button type="button" class="node-tag-filter" data-node-tag-filter="<%= tag.id %>" aria-pressed="false" style="--tag-color:<%= tag.color %>"><i aria-hidden="true"></i><%= tag.name %> <span><%= tag.node_count %></span></button><% } %>
     <button type="button" class="node-tag-filter" data-node-tag-filter="none" aria-pressed="false">Без тега <span><%= nodes.filter(n => !n.node_tag_id).length %></span></button>
+  </div>
+  <div class="node-tags-heading">
+    <div class="node-tags-actions">
+      <a href="#node-tags-manager" class="link-btn" data-node-tags-open="create">＋ Добавить тег</a>
+      <a href="#node-tags-manager" class="link-btn secondary" data-node-tags-open="manage">Изменить / удалить теги</a>
+    </div>
   </div>
   <% if(!tags.length){ %><p class="hint node-tags-empty">Тегов пока нет. Нажмите «Добавить тег», затем назначьте его нужным узлам.</p><% } %>
   <details class="node-tag-manager" id="node-tags-manager">
