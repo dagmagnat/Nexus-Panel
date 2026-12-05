@@ -1,6 +1,8 @@
 <%- include('partials_header', { pageTitle: 'Пользователи', pageSubtitle: 'Xray / Reality, подписки, лимиты и управление доступом', activePage: 'clients' }) %>
 <link rel="stylesheet" href="/css/client-pagination.css?v=20261126-3" />
 <link rel="stylesheet" href="/css/client-node-visibility.css?v=2.7.52" />
+<link rel="stylesheet" href="/css/client-last-online.css?v=20261205-1" />
+<script src="/js/client-last-online.js?v=20261205-1" defer></script>
 <% const nodeVisibilityDefaults = new Set(typeof nodeVisibilityHiddenIds === "undefined" ? [] : nodeVisibilityHiddenIds); %>
 <div class="client-account-hub"><a href="/subscription-migration" class="link-btn account-hub-link">Личные кабинеты · перенос Happ / INCY</a></div>
 <%
@@ -542,6 +544,7 @@
             <th>Пользователь</th>
             <th>Комментарий</th>
             <th>Группа / метки</th>
+            <th title="Последняя зафиксированная активность; точное время — при наведении">Был в сети</th>
             <th>Трафик</th>
             <th>Устройства</th>
             <th>Срок</th>
@@ -622,6 +625,7 @@
               <% if ((client.tags || []).length > 2) { %><span class="client-label-more" title="Дополнительных меток: <%= client.tags.length - 2 %>">+<%= client.tags.length - 2 %></span><% } %>
               <% if (!client.group_name && !(client.tags || []).length) { %><span class="modern-label-empty">—</span><% } %>
             </td>
+            <td class="modern-last-online-cell"><span data-client-last-online="<%= client.id %>" data-last-online-at="<%= client.last_online_at || '' %>" title="<%= client.last_online_at ? 'Последняя зафиксированная активность' : 'Последняя активность ещё не зафиксирована' %>"><%= client.last_online_at ? new Date(client.last_online_at).toLocaleDateString('ru-RU', { timeZone: 'Europe/Moscow' }) : 'Нет данных' %></span></td>
             <td class="modern-traffic-cell <%= trafficLimitGb > 0 ? '' : (clientLimitedNodes(client).length ? 'is-per-node' : 'is-unlimited') %> <%= clientTrafficExceeded(client) ? 'is-over-limit' : '' %>" data-modern-traffic-client="<%= client.id %>" data-traffic-limit-gb="<%= trafficLimitGb %>">
               <div><button type="button" class="client-traffic-reset-trigger" data-open-traffic-reset="<%= client.id %>" title="Нажмите, чтобы сбросить трафик на выбранных узлах"><%= trafficLimitGb > 0 ? formatClientBytes(usedBytes) : clientTrafficHeadline(client) %></button><b><%= trafficLimitGb > 0 ? trafficLimitGb + ' ГБ' : (clientLimitedNodes(client).length ? 'по узлам' : '∞') %></b></div>
               <% if (trafficLimitGb > 0) { %><div class="modern-traffic-track"><i style="width:<%= clientTrafficPercent(client).toFixed(1) %>%"></i></div><% } %>
@@ -1876,6 +1880,7 @@ async function refreshClientOnlineSummary() {
     const list = Array.isArray(data.clients) ? data.clients : [];
     clientOnlineNodesById.clear();
     clientOnlineFailedNodeIds = new Set((data.failedNodeIds || []).map(String));
+    window.NexusClientLastOnline?.refresh(list);
     list.forEach(item => clientOnlineNodesById.set(String(item.id || item.clientId), (item.nodes || []).map(node => String(node.id))));
     const onlineIds = new Set();
     const onlineKeys = new Set();

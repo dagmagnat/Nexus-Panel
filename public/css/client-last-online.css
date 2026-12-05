@@ -1,0 +1,10 @@
+.page-clients .clients-modern-table th:nth-child(8),
+.page-clients .clients-modern-table td:nth-child(8) { width: 140px; min-width: 140px; }
+.page-clients .clients-modern-table th:nth-child(9),
+.page-clients .clients-modern-table td:nth-child(9) { width: 130px; }
+.page-clients .clients-modern-table th:nth-child(10),
+.page-clients .clients-modern-table td:nth-child(10) { width: 92px; }
+.page-clients .clients-modern-table th:nth-child(11),
+.page-clients .clients-modern-table td:nth-child(11) { width: 86px; }
+.modern-last-online-cell { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.modern-last-online-cell .is-unknown { color: var(--muted); }
