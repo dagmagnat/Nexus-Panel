@@ -75,8 +75,8 @@
     if (isActivationPending(client)) return String(Math.max(0, Number(client.duration_days || 0)));
     const left = daysLeftNumber(client.expiry_time);
     if (left === null) return '∞';
-    const total = Number(client.duration_days || 0);
-    if (total > 0 && total > left) return `${left}/${total}`;
+    const total = Number(client.issued_duration_days || 0);
+    if (total > 0) return `${left}/${total}`;
     return String(left);
   }
   function expiryDateTime(ts) {
@@ -625,7 +625,7 @@
               <% if (trafficLimitGb > 0) { %><div class="modern-traffic-track"><i style="width:<%= clientTrafficPercent(client).toFixed(1) %>%"></i></div><% } %>
             </td>
             <td class="modern-device-cell"><button type="button" class="client-device-count-link" onclick="openModalById('deviceDetails-<%= client.id %>')" title="Показать устройства"><%= clientDeviceUsage(client) %></button></td>
-            <td><span class="modern-term <%= remaining.key %>" title="<%= isActivationPending(client) ? 'Срок начнётся после активации устройства' : ('Действует до ' + expiryDateTime(client.expiry_time)) %>"><%= termShort(client) %><%= termShort(client) === '∞' ? '' : ' дн.' %><% if (isActivationPending(client)) { %><small> · ждёт</small><% } %></span></td>
+            <td><span class="modern-term <%= remaining.key %>" title="<%= isActivationPending(client) ? 'Срок начнётся после активации устройства' : ('Действует до ' + expiryDateTime(client.expiry_time) + (client.issued_duration_days > 0 ? ' · Осталось / последний выданный срок: ' + client.issued_duration_days + ' дн.' : ' · Выданный срок не сохранён')) %>"><%= termShort(client) %><%= termShort(client) === '∞' ? '' : ' дн.' %><% if (isActivationPending(client)) { %><small> · ждёт</small><% } %></span></td>
           </tr>
         <% }) %>
         </tbody>

@@ -1,0 +1,25 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const Database=require('better-sqlite3');
+const {createIssuedTerms}=require('../lib_client_issued_term');
+test('legacy display correction preserves expiry and long terms; unknown periods remain unknown',()=>{
+ const db=new Database(':memory:');
+ db.exec(`CREATE TABLE clients(id INTEGER PRIMARY KEY,duration_days INTEGER,expiry_time INTEGER,start_on_activation INTEGER DEFAULT 0,activation_started_at INTEGER DEFAULT 0);
+ CREATE TABLE subscription_orders(id INTEGER PRIMARY KEY,client_id INTEGER,days INTEGER,status TEXT,confirmed_at TEXT);`);
+ const now=Date.now(),day=86400000;
+ const insert=db.prepare('INSERT INTO clients(id,duration_days,expiry_time) VALUES(?,?,?)');
+ insert.run(1,3,now+2*day);insert.run(2,365,now+300*day);insert.run(3,1,now+308*day);insert.run(4,30,now+80*day);
+ db.exec("INSERT INTO subscription_orders VALUES(1,4,90,'confirmed','2026-12-01')");
+ const before=db.prepare('SELECT id,duration_days,expiry_time FROM clients').all();
+ const terms=createIssuedTerms(db,now);
+ assert.deepEqual(db.prepare('SELECT issued_duration_days d FROM clients ORDER BY id').all().map(r=>r.d),[30,365,null,90]);
+ terms.record(1,180,'extend');
+ assert.equal(db.prepare('SELECT issued_duration_days d FROM clients WHERE id=1').get().d,180);
+ assert.deepEqual(db.prepare('SELECT id,duration_days,expiry_time FROM clients').all(),before);
+ createIssuedTerms(db,now+day);
+ assert.equal(db.prepare('SELECT issued_duration_days d FROM clients WHERE id=1').get().d,180);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM client_term_grants').get().n,1);
+ terms.record(1,3,'edit');
+ assert.equal(db.prepare('SELECT issued_duration_days d FROM clients WHERE id=1').get().d,3);
+ db.close();
+});

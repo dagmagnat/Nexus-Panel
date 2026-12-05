@@ -17163,6 +17163,7 @@ app.post('/clients', requireAuth, async (req, res) => {
     `).run(cleanLogin, cleanDisplayName, uuid, subSlug, cleanDurationDays, cleanTrafficGb, cleanLimitIp, cleanDeviceLimit, expiryTime, startOnActivation, cleanComment, groupId);
 
     const clientId = clientInfo.lastInsertRowid;
+    clientIssuedTerms.record(clientId, cleanDurationDays, 'create');
     replaceClientTags(clientId, req.body.tag_ids);
 
     const createdClient = db.prepare('SELECT * FROM clients WHERE id = ?').get(clientId);
@@ -17411,6 +17412,7 @@ app.post('/clients/bulk-change', requireAuth, async (req, res) => {
             const duration = days !== null && pending ? Number(client.duration_days) + days : client.duration_days;
             update.run(groupValue ? groupId : client.group_id, devices ?? client.device_limit, expiry, duration,
               date && pending ? 0 : client.start_on_activation, globalDisable ? 0 : client.enabled, id);
+            if (days !== null || date) clientIssuedTerms.record(id, days, date ? 'expiry-date' : 'bulk-extend');
             for (const tag of tags) tagClient.run(id, tag);
             return getClient.get(id);
           })();
@@ -18024,6 +18026,7 @@ app.post('/clients/:id/edit', requireAuth, async (req, res) => {
       SET login = ?, display_name = ?, limit_ip = ?, device_limit = ?, duration_days = ?, traffic_gb = ?, expiry_time = ?, comment = ?, group_id = ?, start_on_activation = ?
       WHERE id = ?
     `).run(login, displayName, limitIp, deviceLimit, durationDays, trafficGb, expiryTime, comment, groupId, term.startOnActivation, clientId);
+    if (rawDurationDays !== '') clientIssuedTerms.record(clientId, durationDays, 'edit');
     replaceClientTags(clientId, req.body.tag_ids);
 
     const updatedClient = db.prepare('SELECT * FROM clients WHERE id = ?').get(clientId);
@@ -18112,6 +18115,7 @@ app.post('/clients/:id/extend', requireAuth, async (req, res) => {
     const durationDays = isClientActivationPending(client) ? Number(client.duration_days) + days : Math.max(0, Number(client.duration_days || days));
 
     db.prepare('UPDATE clients SET expiry_time = ?, duration_days = ? WHERE id = ?').run(expiryTime, durationDays, clientId);
+    clientIssuedTerms.record(clientId, days, 'extend');
 
     const updatedClient = db.prepare('SELECT * FROM clients WHERE id = ?').get(clientId);
     await updateClientEverywhere(updatedClient, { expiry_time: expiryTime, duration_days: durationDays });
@@ -20190,9 +20194,10 @@ const subscriptionBilling = require('./lib_subscription_billing').createBilling(
     const errors=await awgDevices.flush(clientId);
     return errors.length?'Привязка удалена. Отзыв AWG ожидает повторной синхронизации.':'Привязка удалена, отдельный AWG-доступ отозван.';
   },
-  term:(client,days)=>{const pending=isClientActivationPending(client);const base=client.expiry_time>Date.now()?client.expiry_time:Date.now();return {expiry:pending?0:expiryAtMidnightAfterDays(days,base),duration:pending?Number(client.duration_days)+days:Math.max(0,Number(client.duration_days||days))};},
+  term:(client,days)=>{clientIssuedTerms.record(client.id, days, 'billing');const pending=isClientActivationPending(client);const base=client.expiry_time>Date.now()?client.expiry_time:Date.now();return {expiry:pending?0:expiryAtMidnightAfterDays(days,base),duration:pending?Number(client.duration_days)+days:Math.max(0,Number(client.duration_days||days))};},
   syncClient:async id=>{const client=db.prepare('SELECT * FROM clients WHERE id=?').get(id);const result=await updateClientEverywhere(client,{expiry_time:client.expiry_time,duration_days:client.duration_days,device_limit:client.device_limit});if(result.failed)throw Error('Срок сохранён; не удалось синхронизировать узлов: '+result.failed+'. Повторите синхронизацию заказа.');}
 });
+const clientIssuedTerms = require('./lib_client_issued_term').createIssuedTerms(db);
 require('./lib_subscription_migration_routes').attachSubscriptionMigrationRoutes({
   app, db, migration: subscriptionMigration, karingLinks, routerNodes: listRouterNodeLinks,
   shortPortalUrl: portalAccess.shortUrl, requireAuth, render,
