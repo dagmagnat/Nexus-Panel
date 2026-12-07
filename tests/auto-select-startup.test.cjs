@@ -16,12 +16,20 @@ test('healthy primaries precede reserves; unobserved and failed tiers cannot byp
     return loops.has(b.fallbackTag) ? choose(loops.get(b.fallbackTag), statuses, seen) : b.fallbackTag;
   }
   assert.equal(choose(policy.routeBalancerTag, {}), 'blocked');
+  assert.equal(choose(policy.routeBalancerTag, { p: 'alive', n: 'alive', e: 'alive' }), 'p', 'faster reserve cannot outrank a healthy preferred node');
   assert.equal(choose(policy.routeBalancerTag, { p: 'dead', e: 'alive' }), 'e');
   assert.equal(choose(policy.routeBalancerTag, { p: 'dead', n: 'dead', e: 'alive' }), 'e');
   assert.equal(choose(policy.routeBalancerTag, { p: 'dead', n: 'dead', e: 'dead' }), 'blocked');
   assert.equal(choose(policy.routeBalancerTag, { p: 'dead', n: 'alive', e: 'alive' }), 'n', 'recovered primary wins');
   assert.deepEqual(balancers.get('auto-7-main-balancer').selector, ['n']);
   assert(policy.balancers.every(b => b.strategy.type === 'leastPing'));
+});
+
+test('reserve membership cannot leak into primary or preferred selectors', () => {
+ const policy=healthPolicy({outbounds:[]},{id:1,preferredTags:['p','e'],normalTags:['n','e','p'],emergencyTags:['e'],unavailableTag:'blocked'});
+ assert.deepEqual(policy.balancers.find(b=>b.tag==='auto-1-preferred-balancer').selector,['p']);
+ assert.deepEqual(policy.balancers.find(b=>b.tag==='auto-1-main-balancer').selector,['n']);
+ assert.deepEqual(policy.balancers.find(b=>b.tag==='auto-1-emergency-balancer').selector,['e']);
 });
 
 test('Xray core: healthy primary, LTE fallback and all-dead blocker', { skip: !process.env.XRAY_TEST_BIN, timeout: 30000 }, async () => {

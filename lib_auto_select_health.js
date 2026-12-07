@@ -2,7 +2,13 @@
 // Avoid startup roundRobin entirely. All tiers must pass
 // observatory before receiving traffic, including the reserve tier.
 function healthPolicy(config, options) {
- const {id,preferredTags=[],normalTags=[],emergencyTags=[],unavailableTag}=options;
+ const {id,unavailableTag}=options;
+ // Reserve membership wins over an accidental primary/preferred assignment.
+ const emergencyTags=[...new Set(options.emergencyTags || [])];
+ const reserveSet=new Set(emergencyTags);
+ const preferredTags=[...new Set(options.preferredTags || [])].filter(tag=>!reserveSet.has(tag));
+ const preferredSet=new Set(preferredTags);
+ const normalTags=[...new Set(options.normalTags || [])].filter(tag=>!reserveSet.has(tag)&&!preferredSet.has(tag));
  const balancers=[],reentryRules=[];let fallback=unavailableTag,root=null;
  for(const [name,tags] of [['emergency',emergencyTags],['main',normalTags],['preferred',preferredTags]]) {
   if(!tags.length)continue;
