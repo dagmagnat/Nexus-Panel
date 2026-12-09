@@ -65,6 +65,17 @@
   #routing-rule-list .routing-rule-modes input {
     flex:none; margin:0;
   }
+  #routing-rule-list .routing-priority-fields {
+    display:grid; grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:10px 14px; align-items:stretch; margin:4px 0 12px;
+  }
+  #routing-rule-list .routing-priority-fields[hidden] { display:none !important; }
+  #routing-rule-list .routing-priority-fields > .field { grid-column:auto; min-width:0; margin:0; }
+  #routing-rule-list .routing-priority-toggle {
+    display:flex; flex-direction:row; align-items:flex-start;
+    justify-content:flex-start; gap:10px; min-width:0; margin:0;
+  }
+  #routing-rule-list .routing-priority-toggle > input { flex:none; margin:1px 0 0; }
   #routing-rule-list [data-routing-mode-help] {
     margin:0 0 12px; padding:9px 11px;
     border-inline-start:3px solid var(--blue); border-radius:6px;
@@ -115,6 +126,7 @@
 
   @media (max-width: 900px) {
 
+    #routing-rule-list .routing-priority-fields { grid-template-columns:minmax(0,1fr); }
     .routing-form .form-grid,
     .routing-form .mode-grid,
     .routing-form .dns-preset-grid { grid-template-columns:minmax(0,1fr) !important; }
@@ -204,9 +216,9 @@
               <label><input type="radio" name="rule-mode-<%= index %>" value="proxy-except" <%= rule.mode === 'proxy-except' ? 'checked' : '' %> /> Всё, кроме списка</label>
               <label><input type="radio" name="rule-mode-<%= index %>" value="priority-exit" <%= rule.mode === 'priority-exit' ? 'checked' : '' %> /> По списку через другой узел · приоритет</label>
             </fieldset>
-            <div class="form-grid" data-rule-priority-fields <%= rule.mode === 'priority-exit' ? '' : 'hidden' %>>
-              <label class="field half"><span>Узел выхода для списка</span><select data-rule-target><option value="">Выберите узел</option><% nodes.filter(n => n.node_type === 'remnawave' && !priorityReserveNodeIds.includes(Number(n.id))).forEach(n => { %><option value="<%= n.id %>" <%= Number(rule.targetNodeId) === Number(n.id) ? 'selected' : '' %>><%= n.name %><%= Number(n.hide_standalone_json) === 1 ? ' · скрыт' : '' %></option><% }) %></select></label>
-              <label class="switch-row field half"><input type="checkbox" data-rule-priority-enabled <%= rule.enabled === false ? '' : 'checked' %> /><span><strong>Правило включено</strong><small>Снимите галочку, чтобы вернуть обычный маршрут списка, сохранив параметры.</small></span></label>
+            <div class="routing-priority-fields" data-rule-priority-fields <%= rule.mode === 'priority-exit' ? '' : 'hidden' %>>
+              <label class="field"><span>Узел выхода для списка</span><select data-rule-target><option value="">Выберите узел</option><% nodes.filter(n => n.node_type === 'remnawave' && !priorityReserveNodeIds.includes(Number(n.id))).forEach(n => { %><option value="<%= n.id %>" <%= Number(rule.targetNodeId) === Number(n.id) ? 'selected' : '' %>><%= n.name %><%= Number(n.hide_standalone_json) === 1 ? ' · скрыт' : '' %></option><% }) %></select></label>
+              <label class="switch-row routing-priority-toggle"><input type="checkbox" data-rule-priority-enabled <%= rule.enabled === false ? '' : 'checked' %> /><span><strong>Правило включено</strong><small>Снимите галочку, чтобы вернуть обычный маршрут списка, сохранив параметры.</small></span></label>
             </div>
             <p class="hint" data-routing-mode-help></p>
             <div class="routing-node-picker-head"><strong data-rule-node-caption>Узлы правила</strong><span><button type="button" data-routing-select-all>Все доступные</button><button type="button" data-routing-clear>Снять</button></span></div>
@@ -220,7 +232,7 @@
             </div>
             <div class="routing-mode-rules">
               <div class="form-grid">
-                <label class="field half"><span>Домены / GeoSite</span><textarea data-rule-domains rows="5" placeholder="domain:example.ru&#10;geosite:category-ru"><%= rule.domains.join(String.fromCharCode(10)) %></textarea></label>
+                <label class="field half"><span>Домены / GeoSite</span><textarea data-rule-domains rows="5" placeholder="example.ru&#10;geosite:category-ru"><%= rule.domains.join(String.fromCharCode(10)) %></textarea><small class="hint">Домен можно вводить без префикса, например <code>example.ru</code>.</small></label>
                 <label class="field half"><span>IP / CIDR / GeoIP</span><textarea data-rule-ips rows="5" placeholder="geoip:ru&#10;192.0.2.0/24"><%= rule.ips.join(String.fromCharCode(10)) %></textarea></label>
               </div>
               <label class="switch-row routing-rule-dns-toggle">
@@ -254,7 +266,7 @@
         <h3>Всегда через VPN · общий список</h3>
         <p class="hint">Общий список для всех узлов с правилами. Эти домены и IP идут через VPN даже при совпадении с исключением. Блокировки проверяются первыми. Чтобы список действовал только на части узлов, внесите его в конкретное правило выше.</p>
         <div class="form-grid">
-          <div class="field half"><label for="force-proxy-domains">Домены / GeoSite → всегда через VPN</label><textarea id="force-proxy-domains" name="custom_domains" rows="6" placeholder="domain:example.ru&#10;full:service.example.ru"><%= customDomainsText %></textarea><small class="hint">По одному в строке. <code>domain:example.ru</code> включает поддомены, <code>full:</code> — точное имя. Также поддерживаются <code>geosite:</code>, <code>regexp:</code> и <code>keyword:</code>.</small></div>
+          <div class="field half"><label for="force-proxy-domains">Домены / GeoSite → всегда через VPN</label><textarea id="force-proxy-domains" name="custom_domains" rows="6" placeholder="example.ru&#10;full:service.example.ru"><%= customDomainsText %></textarea><small class="hint">По одному в строке. <code>example.ru</code> включает поддомены, <code>full:example.ru</code> — точное имя. Также поддерживаются <code>geosite:</code>, <code>regexp:</code> и <code>keyword:</code>.</small></div>
           <div class="field half"><label for="force-proxy-ips">IP / CIDR / GeoIP → всегда через VPN</label><textarea id="force-proxy-ips" name="custom_ips" rows="6" placeholder="203.0.113.10/32&#10;203.0.113.0/24&#10;2001:db8::/32"><%= customIpsText %></textarea><small class="hint">IPv4/IPv6, подсеть CIDR или <code>geoip:</code>, по одному в строке. IP-правило не определяет DNS по имени; если известен домен, добавьте и его. Сохраните и обновите JSON-подписку в приложении.</small></div>
         </div>
       </section>
@@ -268,7 +280,7 @@
       <div class="form-grid">
         <div class="field half">
           <label>Блокировать domain / geosite</label>
-          <textarea name="adblock_domains" rows="6" placeholder="geosite:category-ads-all&#10;domain:ads.example.com"><%= adBlockDomainsText || '' %></textarea>
+          <textarea name="adblock_domains" rows="6" placeholder="geosite:category-ads-all&#10;ads.example.com"><%= adBlockDomainsText || '' %></textarea>
           <small class="hint">Можно удалить, изменить или добавить свои правила. Поддерживается <code>geosite:</code>, <code>domain:</code>, <code>regexp:</code>, <code>keyword:</code>, <code>full:</code>.</small>
         </div>
         <div class="field half">
