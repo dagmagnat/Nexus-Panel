@@ -64,6 +64,12 @@
         </div>
 
         <div class="field half">
+          <label for="telegram-probe-client">ID клиента для проверки узлов</label>
+          <input id="telegram-probe-client" type="number" min="1" step="1" name="telegram_manager_probe_client_id" value="<%= safe(telegramProbeClientId) %>" />
+          <small class="hint">Назначьте тестовому клиенту нужные узлы. Команда /checknodes доступна администраторам в личном чате с ботом.</small>
+        </div>
+
+        <div class="field half">
           <label>Username поддержки / менеджера</label>
           <input name="telegram_manager_support_username" value="<%= safe(telegramSupportUsername) %>" placeholder="@username" />
           <small class="hint">Опционально. Пока поддержка работает через бота, но username можно использовать в текстах.</small>

@@ -1,7 +1,9 @@
 ARG NODE_IMAGE=node:22-bookworm-slim
+FROM remnawave/node:3.4.4 AS xray_runtime
 FROM ${NODE_IMAGE}
 
 WORKDIR /app
+COPY --from=xray_runtime /usr/local/bin/xray /usr/local/bin/xray
 
 ENV NODE_ENV=production \
     NODE_OPTIONS=--dns-result-order=ipv4first \

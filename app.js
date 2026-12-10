@@ -20308,6 +20308,7 @@ let telegramManagerBot = null;
 let telegramManagerToken = '';
 let telegramManagerProxyUrl = '';
 let telegramManagerStarted = false;
+let telegramNodeCheckRunning = false;
 
 function parseTelegramAdminIds() {
   return String(getSetting('telegram_manager_admin_ids', '') || '')
@@ -20318,6 +20319,63 @@ function parseTelegramAdminIds() {
 
 function isTelegramManagerAdmin(telegramId) {
   return parseTelegramAdminIds().includes(String(telegramId));
+}
+
+async function telegramCheckNodeRoutes(bot, msg) {
+  if (msg.chat.type !== 'private' || !isTelegramManagerAdmin(msg.from?.id)) return;
+  const chatId = msg.chat.id;
+  if (telegramNodeCheckRunning) return bot.sendMessage(chatId, 'Проверка узлов уже выполняется.');
+  const clientId = Number(getSetting('telegram_manager_probe_client_id', '0'));
+  const client = db.prepare('SELECT * FROM clients WHERE id = ? AND enabled = 1').get(clientId || 0);
+  if (!client || isClientExpired(client) || isClientActivationPending(client)) {
+    return bot.sendMessage(chatId, 'Укажите действующего диагностического клиента в Nexus → Telegram.');
+  }
+  telegramNodeCheckRunning = true;
+  try {
+    const nodes = db.prepare(`
+      SELECT n.*, cn.enabled AS assigned
+      FROM nodes n
+      LEFT JOIN client_nodes cn ON cn.node_id = n.id AND cn.client_id = ?
+      WHERE n.enabled = 1
+      ORDER BY ${nodeOrderSql('n')}
+    `).all(clientId);
+    if (!nodes.length) return await bot.sendMessage(chatId, 'Включённых узлов нет.');
+    await bot.sendMessage(chatId, `Проверяю узлы из сети сервера Nexus. Всего ${nodes.length}.`);
+    const entries = await buildSubscriptionEntries(client, true, { excludePolicyOnly: true });
+    const tasks = nodes.flatMap(node => {
+      const links = entries.filter(entry => Number(entry.nodeId) === node.id);
+      const supported = links.filter(entry => /^(?:vless|hysteria2|hy2):\/\//i.test(String(entry.line)));
+      const name = getNodePublicName(node);
+      if (!supported.length) return [{ name, failure: !node.assigned
+        ? 'Узел не назначен диагностическому клиенту'
+        : links.length ? 'Проверка этого протокола не поддерживается' : 'В подписке клиента нет конфигурации узла' }];
+      return supported.map(entry => {
+        try {
+          return { name, outbound: parseVlessLineToOutbound(entry.line, 0, {
+            preserveXhttpExtra: true,
+            nodeId: node.id
+          }) };
+        } catch {
+          return { name, failure: 'Не удалось прочитать конфигурацию узла' };
+        }
+      });
+    });
+    const { checkNodeRoutes, formatNodeRoute } = require('./lib_node_route_probe');
+    const results = await checkNodeRoutes(tasks);
+    let report = 'Проверка маршрутов из сети Nexus';
+    for (const result of results) {
+      const block = formatNodeRoute(result).slice(0, 3400);
+      if (report.length + block.length + 2 > 3900) {
+        await bot.sendMessage(chatId, report);
+        report = block;
+      } else {
+        report += '\n\n' + block;
+      }
+    }
+    await bot.sendMessage(chatId, report);
+  } finally {
+    telegramNodeCheckRunning = false;
+  }
 }
 
 function getTelegramProxyUrl() {
@@ -20457,7 +20515,7 @@ function telegramReplyKeyboard(isAdmin) {
         ['🆕 Заявки', '💬 Поддержка'],
         ['📢 Объявление', '💾 Бэкап'],
         ['🔑 Мой доступ', '📡 Прокси для Telegram'],
-        ['ℹ️ Помощь']
+        ['🔎 Проверить узлы', 'ℹ️ Помощь']
       ],
       resize_keyboard: true,
       one_time_keyboard: false
@@ -20896,6 +20954,8 @@ async function telegramHandleCommand(msg, user, text) {
   const chatId = msg.chat.id;
   const isAdmin = isTelegramManagerAdmin(user.telegram_id);
 
+  if (/^\/checknodes(?:@\w+)?$/i.test(text)) return telegramCheckNodeRoutes(telegramManagerBot, msg);
+
   if (text.startsWith('/start')) {
     const welcome = getSetting('telegram_manager_welcome_text', 'Добро пожаловать!');
     return telegramManagerBot.sendMessage(chatId, welcome, { reply_markup: telegramReplyKeyboard(isAdmin) });
@@ -21110,7 +21170,7 @@ function registerTelegramManagerHandlers(botInstance) {
       const text = String(msg.text || '').trim();
       const isAdmin = isTelegramManagerAdmin(user.telegram_id);
 
-      if (text.startsWith('/')) return telegramHandleCommand(msg, user, text);
+      if (text.startsWith('/')) return await telegramHandleCommand(msg, user, text);
 
       if (isAdmin && user.state === 'admin_reply_ticket') return telegramHandleAdminReplyText(msg, user, text);
       if (isAdmin && user.state === 'admin_announce') return telegramHandleAdminAnnouncementText(msg, user, text);
@@ -21127,6 +21187,7 @@ function registerTelegramManagerHandlers(botInstance) {
       if (text === 'ℹ️ Инструкция') return botInstance.sendMessage(chatId, getSetting('telegram_manager_instruction_text', ''), { reply_markup: telegramReplyKeyboard(isAdmin) });
 
       if (isAdmin) {
+        if (text === '🔎 Проверить узлы') return await telegramCheckNodeRoutes(botInstance, msg);
         if (text === '📊 Дашборд') return botInstance.sendMessage(chatId, telegramAdminDashboardText(), { reply_markup: telegramReplyKeyboard(true) });
         if (text === '👥 Клиенты' || text === '🔗 Привязать') return telegramShowAdminUsers(chatId, 'bind');
         if (text === '📤 Выдать доступ') return telegramShowAdminUsers(chatId, 'send');
@@ -21402,6 +21463,7 @@ function startTelegramManagerBot() {
     telegramManagerBot.setMyCommands([
       { command: 'start', description: 'Открыть меню' },
       { command: 'help', description: 'Помощь' },
+      { command: 'checknodes', description: 'Админ — проверить маршруты узлов' },
       { command: 'bind', description: 'Админ: привязать и выдать доступ' },
       { command: 'sendaccess', description: 'Админ: отправить доступ' },
       { command: 'reply', description: 'Админ: ответить в поддержку' },
@@ -21452,6 +21514,7 @@ app.get('/telegram-bot', requireAuth, (req, res) => {
     telegramBotToken: getSetting('telegram_manager_bot_token', ''),
     telegramProxyUrl: getTelegramProxyUrl(),
     telegramAdminIds: getSetting('telegram_manager_admin_ids', ''),
+    telegramProbeClientId: getSetting('telegram_manager_probe_client_id', ''),
     telegramSupportUsername: getSetting('telegram_manager_support_username', ''),
     telegramWelcomeText: getSetting('telegram_manager_welcome_text', ''),
     telegramStatusText: getSetting('telegram_manager_status_text', ''),
@@ -21479,10 +21542,15 @@ app.get('/telegram-bot', requireAuth, (req, res) => {
 
 app.post('/telegram-bot/settings', requireAuth, (req, res) => {
   try {
+    const probeClientId = String(req.body.telegram_manager_probe_client_id || '').trim();
+    if (probeClientId && (!/^\d+$/.test(probeClientId) || !db.prepare('SELECT id FROM clients WHERE id = ? AND enabled = 1').get(Number(probeClientId)))) {
+      throw new Error('Для проверки узлов укажите ID включённого клиента.');
+    }
     setSetting('telegram_manager_enabled', req.body.telegram_manager_enabled === '1' ? '1' : '0');
     setSetting('telegram_manager_bot_token', String(req.body.telegram_manager_bot_token || '').trim());
     setSetting('telegram_manager_proxy_url', normalizeTelegramProxyUrl(req.body.telegram_manager_proxy_url));
     setSetting('telegram_manager_admin_ids', String(req.body.telegram_manager_admin_ids || '').trim());
+    if (req.body.telegram_manager_probe_client_id !== undefined) setSetting('telegram_manager_probe_client_id', probeClientId);
     setSetting('telegram_manager_support_username', String(req.body.telegram_manager_support_username || '').trim());
     setSetting('telegram_manager_welcome_text', String(req.body.telegram_manager_welcome_text || '').trim());
     setSetting('telegram_manager_status_text', String(req.body.telegram_manager_status_text || '').trim());
