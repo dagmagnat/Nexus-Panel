@@ -36,11 +36,13 @@ test('Xray core: healthy primary, LTE fallback and all-dead blocker', { skip: !p
   const http = require('node:http'), net = require('node:net'), fs = require('node:fs'), os = require('node:os'), path = require('node:path');
   const { spawn } = require('node:child_process');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-auto-start-'));
-  const server = http.createServer((req, res) => {
-    if (req.url === '/probe') setTimeout(() => { res.writeHead(204); res.end(); }, 1800);
-    else { res.setHeader('Connection', 'close'); res.end('resource-ok'); }
+  const endpoint = (delay, label) => http.createServer((req, res) => {
+    if (req.url === '/probe') setTimeout(() => { res.writeHead(204); res.end(); }, delay);
+    else { res.setHeader('Connection', 'close'); res.end('resource-ok:' + label); }
   });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const server = endpoint(1800, 'main');
+  const reserve = endpoint(20, 'reserve');
+  await Promise.all([server, reserve].map(s => new Promise(resolve => s.listen(0, '127.0.0.1', resolve))));
   const target = server.address().port;
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   async function resource(port) {
@@ -58,16 +60,27 @@ test('Xray core: healthy primary, LTE fallback and all-dead blocker', { skip: !p
     });
   }
   try {
-    for (const mode of ['cold-primary', 'dead-primary', 'all-dead']) {
+    const scenarios = [
+      { mode: 'cold-primary', primary: true, reserve: true, selected: 'main' },
+      { mode: 'dead-primary', primary: false, reserve: true, selected: 'reserve' },
+      { mode: 'all-dead', primary: false, reserve: false, selected: 'blocked' },
+      { mode: 'high-latency-primary', primary: true, reserve: true, limit: 500, selected: 'reserve' },
+      { mode: 'below-threshold-primary', primary: true, reserve: true, limit: 3500, selected: 'main' },
+      { mode: 'slow-primary-with-dead-reserve', primary: true, reserve: false, limit: 500, selected: 'main' }
+    ];
+    for (const scenario of scenarios) {
+      const { mode, selected } = scenario;
       const probeSocket = net.createServer(); await new Promise(r => probeSocket.listen(0, '127.0.0.1', r));
       const port = probeSocket.address().port; await new Promise(r => probeSocket.close(r));
       const access = path.join(tmp, mode + '-access.log'), log = path.join(tmp, mode + '-error.log');
       const config = { log: { loglevel: 'warning', access, error: log }, inbounds: [{ tag: 'socks', listen: '127.0.0.1', port, protocol: 'socks', settings: {} }], outbounds: [
-        { tag: 'node-main', protocol: mode === 'cold-primary' ? 'freedom' : 'blackhole', settings: {} },
-        { tag: 'node-reserve', protocol: mode === 'all-dead' ? 'blackhole' : 'freedom', settings: {} },
+        { tag: 'node-main', protocol: scenario.primary ? 'freedom' : 'blackhole', settings: {} },
+        { tag: 'node-reserve', protocol: scenario.reserve ? 'freedom' : 'blackhole',
+          settings: scenario.reserve ? { redirect: `127.0.0.1:${reserve.address().port}` } : {} },
         { tag: 'blocked', protocol: 'blackhole', settings: {} }
       ], observatory: { subjectSelector: ['node-'], probeURL: `http://127.0.0.1:${target}/probe`, probeInterval: '1s', enableConcurrency: true } };
-      const policy = healthPolicy(config, { id: 1, normalTags: ['node-main'], emergencyTags: ['node-reserve'], unavailableTag: 'blocked' });
+      const policy = healthPolicy(config, { id: 1, normalTags: ['node-main'], emergencyTags: ['node-reserve'],
+        unavailableTag: 'blocked', reserveLatencyMs: scenario.limit });
       config.routing = { balancers: policy.balancers, rules: [...policy.reentryRules, { type: 'field', inboundTag: ['socks'], balancerTag: policy.routeBalancerTag }] };
       const file = path.join(tmp, mode + '.json'); fs.writeFileSync(file, JSON.stringify(config));
       const proc = spawn(process.env.XRAY_TEST_BIN, ['run', '-c', file], { stdio: 'ignore', windowsHide: true });
@@ -84,15 +97,16 @@ test('Xray core: healthy primary, LTE fallback and all-dead blocker', { skip: !p
           throw error;
         });
         if (mode === 'all-dead') assert(!body.includes('resource-ok'));
-        else assert(body.includes('resource-ok'));
+        else assert(body.includes('resource-ok:' + selected), mode + ': ' + body);
         if (mode === 'cold-primary') assert(Date.now() - started < 1500, 'first request waited for the probe');
         await sleep(100);
         const accepted = fs.readFileSync(access, 'utf8');
-        assert(accepted.includes(mode === 'all-dead' ? '-> blocked]' : mode === 'dead-primary' ? '-> node-reserve]' : '-> node-main]'), accepted);
+        assert(accepted.includes(selected === 'blocked' ? '-> blocked]' : `-> node-${selected}]`), mode + ': ' + accepted);
       } finally { proc.kill(); if (proc.exitCode === null) await new Promise(r => proc.once('exit', r)); }
     }
   } finally {
-    server.closeAllConnections(); await new Promise(r => server.close(r));
+    for (const listener of [server, reserve]) listener.closeAllConnections();
+    await Promise.all([server, reserve].map(listener => new Promise(r => listener.close(r))));
     assert(path.dirname(path.resolve(tmp)) === path.resolve(os.tmpdir()) && path.basename(tmp).startsWith('nexus-auto-start-'));
     fs.rmSync(tmp, { recursive: true, force: true });
   }

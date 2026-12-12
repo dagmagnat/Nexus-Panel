@@ -1334,6 +1334,7 @@ function initDb() {
       member_visibility TEXT NOT NULL DEFAULT 'show-all',
       probe_url TEXT NOT NULL DEFAULT 'https://cp.cloudflare.com/generate_204',
       probe_interval_seconds INTEGER NOT NULL DEFAULT 5,
+      reserve_latency_ms INTEGER NOT NULL DEFAULT 0,
       enabled INTEGER NOT NULL DEFAULT 1,
       sort_order INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -1602,6 +1603,7 @@ addColumnIfMissing('nodes', 'api_connect_ip', "TEXT NOT NULL DEFAULT ''");
   addColumnIfMissing('auto_select_profiles', 'member_visibility', "TEXT NOT NULL DEFAULT 'show-all'");
   addColumnIfMissing('auto_select_profiles', 'probe_url', "TEXT NOT NULL DEFAULT 'https://cp.cloudflare.com/generate_204'");
   addColumnIfMissing('auto_select_profiles', 'probe_interval_seconds', 'INTEGER NOT NULL DEFAULT 5');
+  addColumnIfMissing('auto_select_profiles', 'reserve_latency_ms', 'INTEGER NOT NULL DEFAULT 0');
   addColumnIfMissing('auto_select_profiles', 'enabled', 'INTEGER NOT NULL DEFAULT 1');
   addColumnIfMissing('auto_select_profiles', 'sort_order', 'INTEGER NOT NULL DEFAULT 0');
   addColumnIfMissing('auto_select_profiles', 'created_at', "TEXT NOT NULL DEFAULT ''");
@@ -3200,6 +3202,16 @@ function normalizeAutoSelectProbeInterval(value) {
   return Math.min(300, Math.max(3, seconds));
 }
 
+function parseAutoSelectReserveLatency(value) {
+  const text = String(value ?? '').trim();
+  if (text === '' || text === '0') return 0;
+  const ms = Number(text);
+  if (!/^\d+$/.test(text) || !Number.isInteger(ms) || ms < 100 || ms > 5000) {
+    throw new Error('Порог перехода на LTE: укажи 0 (выключено) или целое число от 100 до 5000 мс.');
+  }
+  return ms;
+}
+
 function normalizeAutoSelectMemberVisibility(value) {
   return ['hide-reserve', 'hide-all'].includes(value) ? value : 'show-all';
 }
@@ -3244,6 +3256,8 @@ function enrichAutoSelectProfile(row) {
   const nodeMap = new Map(db.prepare(`SELECT * FROM nodes ORDER BY ${nodeOrderSql()}`).all().map(node => [Number(node.id), enrichNodeFlagFields(node)]));
   let probeUrl = AUTO_SELECT_DEFAULT_PROBE_URL;
   let icon = '⚡';
+  let reserveLatencyMs = 0;
+  try { reserveLatencyMs = parseAutoSelectReserveLatency(row.reserve_latency_ms); } catch (_) {}
   try { probeUrl = normalizeAutoSelectProbeUrl(row.probe_url); } catch (_) {}
   try { icon = normalizeAutoSelectProfileIcon(row.icon); } catch (_) {}
   return {
@@ -3258,6 +3272,7 @@ function enrichAutoSelectProfile(row) {
     nodes: nodeIds.map(id => nodeMap.get(id)).filter(Boolean),
     title: `${icon} ${normalizeAutoSelectProfileName(row.name)}`.trim(),
     probeIntervalSeconds: normalizeAutoSelectProbeInterval(row.probe_interval_seconds),
+    reserveLatencyMs,
     fastStart: false,
     probeUrl
   };
@@ -3274,11 +3289,12 @@ function createAutoSelectProfileFromBody(body = {}) {
   const policy = normalizeAutoSelectPolicy(body);
   const probeUrl = normalizeAutoSelectProbeUrl(body.auto_select_probe_url);
   const interval = normalizeAutoSelectProbeInterval(body.auto_select_probe_interval_seconds);
+  const reserveLatencyMs = parseAutoSelectReserveLatency(body.auto_select_reserve_latency_ms);
   const sortOrder = Number(db.prepare('SELECT COALESCE(MAX(sort_order), 0) + 1 AS n FROM auto_select_profiles').get()?.n || 1);
   const info = db.prepare(`
-    INSERT INTO auto_select_profiles (name, icon, node_ids, normal_node_ids, preferred_node_id, emergency_node_id, emergency_node_ids, member_visibility, probe_url, probe_interval_seconds, enabled, sort_order, fast_start)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
-  `).run(name, icon, JSON.stringify(policy.nodeIds), JSON.stringify(policy.normalNodeIds), policy.preferredNodeId || null, policy.emergencyNodeIds[0] || null, JSON.stringify(policy.emergencyNodeIds), normalizeAutoSelectMemberVisibility(body.auto_select_member_visibility), probeUrl, interval, sortOrder, 0);
+    INSERT INTO auto_select_profiles (name, icon, node_ids, normal_node_ids, preferred_node_id, emergency_node_id, emergency_node_ids, member_visibility, probe_url, probe_interval_seconds, reserve_latency_ms, enabled, sort_order, fast_start)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+  `).run(name, icon, JSON.stringify(policy.nodeIds), JSON.stringify(policy.normalNodeIds), policy.preferredNodeId || null, policy.emergencyNodeIds[0] || null, JSON.stringify(policy.emergencyNodeIds), normalizeAutoSelectMemberVisibility(body.auto_select_member_visibility), probeUrl, interval, reserveLatencyMs, sortOrder, 0);
   return enrichAutoSelectProfile(db.prepare('SELECT * FROM auto_select_profiles WHERE id = ?').get(info.lastInsertRowid));
 }
 
@@ -3290,11 +3306,14 @@ function updateAutoSelectProfileFromBody(id, body = {}) {
   const policy = normalizeAutoSelectPolicy(body);
   const probeUrl = normalizeAutoSelectProbeUrl(body.auto_select_probe_url);
   const interval = normalizeAutoSelectProbeInterval(body.auto_select_probe_interval_seconds);
+  const reserveLatencyMs = body.auto_select_reserve_latency_ms === undefined
+    ? current.reserve_latency_ms : parseAutoSelectReserveLatency(body.auto_select_reserve_latency_ms);
   db.prepare(`
     UPDATE auto_select_profiles
-    SET name = ?, icon = ?, node_ids = ?, normal_node_ids = ?, preferred_node_id = ?, emergency_node_id = ?, emergency_node_ids = ?, member_visibility = ?, probe_url = ?, probe_interval_seconds = ?, fast_start = ?, updated_at = CURRENT_TIMESTAMP
+    SET name = ?, icon = ?, node_ids = ?, normal_node_ids = ?, preferred_node_id = ?, emergency_node_id = ?, emergency_node_ids = ?, member_visibility = ?, probe_url = ?, probe_interval_seconds = ?, reserve_latency_ms = ?, fast_start = ?, updated_at = CURRENT_TIMESTAMP
     WHERE id = ?
-  `).run(name, icon, JSON.stringify(policy.nodeIds), JSON.stringify(policy.normalNodeIds), policy.preferredNodeId || null, policy.emergencyNodeIds[0] || null, JSON.stringify(policy.emergencyNodeIds), normalizeAutoSelectMemberVisibility(body.auto_select_member_visibility ?? current.member_visibility), probeUrl, interval, 0, current.id);
+  `).run(name, icon, JSON.stringify(policy.nodeIds), JSON.stringify(policy.normalNodeIds), policy.preferredNodeId || null, policy.emergencyNodeIds[0] || null, JSON.stringify(policy.emergencyNodeIds), normalizeAutoSelectMemberVisibility(body.auto_select_member_visibility ?? current.member_visibility), probeUrl, interval, reserveLatencyMs, 0, current.id);
+  if (reserveLatencyMs !== current.reserve_latency_ms) bumpSubscriptionRevision();
   return enrichAutoSelectProfile(db.prepare('SELECT * FROM auto_select_profiles WHERE id = ?').get(current.id));
 }
 
@@ -19425,7 +19444,8 @@ function autoSelectRuleForBalancer(rule, balancerTag) {
   return next;
 }
 
-function buildAutoSelectJsonConfig(profile, client, entries, subscriptionName) {
+function buildAutoSelectJsonConfig(profile, client, entries, subscriptionName, meteredNodeId = null) {
+  const qualityTrial = meteredNodeId !== null;
   const usableEntries = (entries || []).filter(entry => /^(?:vless|hysteria2|hy2):\/\//i.test(String(entry?.line || '')));
   if (!profile || !usableEntries.length) return null;
 
@@ -19461,7 +19481,7 @@ function buildAutoSelectJsonConfig(profile, client, entries, subscriptionName) {
     const reserveEntry = usableEntries.find(entry => reserveIds.has(Number(entry.nodeId)));
     if (reserveEntry && routingEnabled) {
       const reserveConfig = buildHappJsonConfig(client, [reserveEntry.line], profile.title, true, {
-        nodeId: Number(reserveEntry.nodeId), preserveXhttpExtra: true
+        nodeId: Number(reserveEntry.nodeId), preserveXhttpExtra: true, fastDnsFallback: true
       });
       if (reserveConfig.routing?.rules?.length && reserveConfig.outbounds.every(outbound => ['proxy', 'direct', 'block'].includes(outbound.tag))) {
         config.dns = reserveConfig.dns;
@@ -19498,7 +19518,12 @@ function buildAutoSelectJsonConfig(profile, client, entries, subscriptionName) {
     ? tagsForNodes(profile.normalNodeIds?.length ? profile.normalNodeIds : profile.nodeIds)
     : candidateOutbounds.map(outbound => outbound.tag);
 
-  const {balancers,reentryRules,routeBalancerTag}=require('./lib_auto_select_health').healthPolicy(config,{id:Number(profile.id),preferredTags,normalTags,emergencyTags,unavailableTag});
+  if (qualityTrial && (!normalTags.length || !emergencyTags.length || candidateOutbounds.length !== usableEntries.length)) return null;
+  const reserveLatencyMs = emergencyTags.length ? profile.reserveLatencyMs || 0 : 0;
+  const orderedAvailability = profile.reserveLatencyMs === 0 && Boolean(preferredTags.length || normalTags.length);
+  const { balancers, reentryRules, routeBalancerTag } = require('./lib_auto_select_health').healthPolicy(config, {
+    id: Number(profile.id), preferredTags, normalTags, emergencyTags, unavailableTag, qualityTrial, meteredTags: qualityTrial ? tagsForNodes([meteredNodeId]) : [], reserveLatencyMs: orderedAvailability ? 0 : (reserveLatencyMs || undefined)
+  });
   const baseRules = Array.isArray(config.routing?.rules) && config.routing.rules.length
     ? config.routing.rules
     : [{ type: 'field', network: 'tcp,udp', outboundTag: 'proxy' }];
@@ -19523,7 +19548,7 @@ function buildAutoSelectJsonConfig(profile, client, entries, subscriptionName) {
   config.autoSelect = {
     profileId: Number(profile.id),
     enabled: true,
-    strategy: tieredPolicy ? 'preferred-then-leastPing-then-emergency' : 'leastPing',
+    strategy: qualityTrial ? 'quality-trial' : orderedAvailability ? 'ordered-availability' : tieredPolicy ? 'preferred-then-leastPing-then-emergency' : 'leastPing',
     preferredNodeId: profile.preferredNodeId || null,
     normalNodeIds: profile.normalNodeIds || profile.nodeIds,
     emergencyNodeIds,
@@ -19532,12 +19557,12 @@ function buildAutoSelectJsonConfig(profile, client, entries, subscriptionName) {
     probeUrl: config.observatory.probeURL,
     noHealthyNode: 'block-until-healthy',
     intervalSeconds: profile.probeIntervalSeconds,
+    ...(reserveLatencyMs ? { reserveLatencyMs } : {}),
     candidates: candidateOutbounds.length
   };
-  config.autoSelect.noHealthyNode = 'block-until-healthy';
-  config.autoSelect.fastStart = false;
-  config.autoSelect.startupPolicy = 'wait-for-healthy-tier';
-  config.autoSelect.noHealthyNode = 'block-when-all-observed-unavailable';
+  config.autoSelect.fastStart = orderedAvailability;
+  config.autoSelect.startupPolicy = config.autoSelect.fastStart ? 'try-first-primary' : 'wait-for-healthy-tier';
+  config.autoSelect.noHealthyNode = config.autoSelect.fastStart ? 'retry-first-primary' : 'block-when-all-observed-unavailable';
   config.autoSelect.probeType = 'https-through-vpn';
   config.meta = {
     ...(config.meta || {}),
@@ -19547,7 +19572,7 @@ function buildAutoSelectJsonConfig(profile, client, entries, subscriptionName) {
   return config;
 }
 
-function buildAutoSelectJsonConfigs(client, entries, subscriptionName) {
+function buildAutoSelectJsonConfigs(client, entries, subscriptionName, includeTrial = false) {
   const profiles = getAutoSelectProfiles({ enabledOnly: true });
   const byNodeId = new Map();
   for (const entry of entries || []) {
@@ -19572,6 +19597,13 @@ function buildAutoSelectJsonConfigs(client, entries, subscriptionName) {
     const config = buildAutoSelectJsonConfig(profile, client, selectedEntries, subscriptionName);
     if (!config) continue;
     configs.push(config);
+    const trialNode = includeTrial && require('./lib_auto_select_health').trialNodeFor(
+      process.env.NEXUS_AUTO_TRIAL, client.id, profile
+    );
+    if (trialNode) {
+      const trial = buildAutoSelectJsonConfig({...profile, title: '⚡ Автовыбор · Тест 550'}, client, selectedEntries, subscriptionName, trialNode);
+      if (trial) configs.push(trial);
+    }
     const hiddenMembers = profile.memberVisibility === 'hide-all' ? profile.nodeIds
       : profile.memberVisibility === 'hide-reserve' ? profile.emergencyNodeIds : [];
     for (const id of hiddenMembers) hiddenNodeIds.add(Number(id));
@@ -20049,7 +20081,7 @@ app.get('/json/:slug', async (req, res) => {
   // Build profiles from the full set of eligible routes before filtering
   // the standalone rows displayed in the subscriber's application.
   const { configs: resultConfigs, hiddenNodeIds } = vlessEntries.length && !isClientExpired(client)
-    ? buildAutoSelectJsonConfigs(client, vlessEntries, subscriptionName)
+    ? buildAutoSelectJsonConfigs(client, vlessEntries, subscriptionName, !req.query.node && !['single','object'].includes(String(req.query.format || '').toLowerCase()))
     : { configs: [], hiddenNodeIds: new Set() };
   if (incyJson) {
     for (const config of resultConfigs) prepareIncyAutoSelectDns(config.dns);

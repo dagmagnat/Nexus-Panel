@@ -163,7 +163,7 @@
           <select name="node_type" class="js-node-type-select">
             <option value="3xui" <%= creatingAutoSelect ? '' : 'selected' %>>3x-ui</option>
             <option value="remnawave">Remnawave Panel (API)</option>
-            <option value="auto_select" <%= creatingAutoSelect ? 'selected' : '' %>>Автовыбор — самый быстрый рабочий узел</option>
+            <option value="auto_select" <%= creatingAutoSelect ? 'selected' : '' %>>Автовыбор — основные и резервные узлы</option>
           </select>
           <small class="hint" data-node-type-summary>Выбери обычное подключение панели либо виртуальный профиль «Автовыбор» для JSON-подписки.</small>
         </div>
@@ -172,7 +172,7 @@
           <div class="alert ok auto-select-explainer">
             <strong>Автовыбор работает в Xray-клиенте и доступен в JSON-подписке.</strong>
             Можно создать несколько независимых автоподключений: например «Европа», «CDN», «Резерв». У каждого своё название, пул, приоритет и аварийный узел. Один физический узел может участвовать в нескольких профилях; существующие профили не заменяются.
-            Первый запуск ждёт успешной HTTPS-проверки через один из узлов. Интервал 5 секунд ускоряет обнаружение восстановления; это не обещание подключения за 5 секунд. Приоритетный узел используется, пока проверка через него проходит. Затем Xray выбирает по минимальной задержке среди основного пула. Аварийный узел используется при недоступном основном пуле. Лимитные LTE-узлы размещайте в аварийном узле, а не в основном пуле. Уже открытые соединения автоматически не переносятся. Все ступени, включая резерв, используют только узлы с успешной проверкой.
+            При пороге 0 подключение начинается через первый основной или приоритетный узел. После HTTPS-проверок используется первый доступный узел в порядке приоритета. Резерв подключается, если нет доступных основных. При ненулевом пороге возможен переход на резерв из-за задержки. Уже открытые соединения не переносятся.
           </div>
         </div>
 
@@ -204,9 +204,13 @@
         </div>
 
         <div class="field half js-node-auto-select-only hidden" hidden style="display:none!important">
+          <%- include("partials/auto-select-reserve-latency", { reserveLatencyMs: 0 }) %>
+        </div>
+
+        <div class="field half js-node-auto-select-only hidden" hidden style="display:none!important">
           <label>URL проверки интернета</label>
           <input name="auto_select_probe_url" value="https://cp.cloudflare.com/generate_204" placeholder="https://cp.cloudflare.com/generate_204" data-auto-select-required />
-          <small class="hint">HTTPS-запрос проходит через VPN каждого узла. Выбери внешний адрес, доступный через все узлы (например, generate_204). Если ни один не отвечает, трафик блокируется до успешной проверки; принудительного возврата к первому узлу нет.</small>
+          <small class="hint">HTTPS-запрос проходит через VPN каждого узла, включая резервные. Проверки расходуют трафик. Выберите адрес, доступный через все узлы.</small>
         </div>
 
         <div class="field half js-node-auto-select-only hidden" hidden style="display:none!important">
@@ -224,7 +228,7 @@
           <%- include("partials/auto-select-node-picker", { label: "Основные узлы", hint: "Выбирается доступный узел с наименьшей задержкой HTTPS-проверки.", nodes, isNativeAwg, flagHtml, connectionLabel, fieldName: "auto_select_node_ids", selectedIds: [] }) %>
         </div>
         <div class="field full js-node-auto-select-only hidden" hidden style="display:none!important">
-          <%- include("partials/auto-select-node-picker", { label: "Резервные узлы (LTE)", hint: "Резерв используется, когда ни один основной или приоритетный узел не проходит проверку. После восстановления новые соединения снова идут через основные узлы.", nodes, isNativeAwg, flagHtml, connectionLabel, fieldName: "auto_select_emergency_node_ids", selectedIds: [] }) %>
+          <%- include("partials/auto-select-node-picker", { label: "Резервные узлы (LTE)", hint: "Резерв используется, если основные и приоритетный узлы не отвечают или достигли заданного порога. После восстановления новые соединения снова идут через основные узлы.", nodes, isNativeAwg, flagHtml, connectionLabel, fieldName: "auto_select_emergency_node_ids", selectedIds: [] }) %>
         </div>
 
         <div class="field full js-node-auto-select-only hidden" hidden style="display:none!important">
@@ -463,6 +467,9 @@
           <label><input type="hidden" name="auto_select_fast_start" value="0"><strong>Только проверенные соединения</strong></label><small class="hint">До успешного HTTPS-запроса через VPN узел не используется. При отказе проверка исключает его из новых соединений, включая резервные узлы. Обычный ping и доступный API не считаются подтверждением.</small>
                     </div>
                     <div class="field half">
+                      <%- include("partials/auto-select-reserve-latency", { reserveLatencyMs: profile.reserveLatencyMs }) %>
+                    </div>
+                    <div class="field half">
                       <label>URL проверки интернета</label>
                       <input name="auto_select_probe_url" value="<%= profile.probeUrl %>" required />
                     </div>
@@ -480,7 +487,7 @@
                       <%- include("partials/auto-select-node-picker", { label: "Основные узлы", hint: "Выбирается доступный узел с наименьшей задержкой HTTPS-проверки.", nodes, isNativeAwg, flagHtml, connectionLabel, fieldName: "auto_select_node_ids", selectedIds: profile.normalNodeIds }) %>
                     </div>
                     <div class="field full">
-                      <%- include("partials/auto-select-node-picker", { label: "Резервные узлы (LTE)", hint: "Резерв используется, когда ни один основной или приоритетный узел не проходит проверку. После восстановления новые соединения снова идут через основные узлы.", nodes, isNativeAwg, flagHtml, connectionLabel, fieldName: "auto_select_emergency_node_ids", selectedIds: profile.emergencyNodeIds }) %>
+                      <%- include("partials/auto-select-node-picker", { label: "Резервные узлы (LTE)", hint: "Резерв используется, если основные и приоритетный узлы не отвечают или достигли заданного порога. После восстановления новые соединения снова идут через основные узлы.", nodes, isNativeAwg, flagHtml, connectionLabel, fieldName: "auto_select_emergency_node_ids", selectedIds: profile.emergencyNodeIds }) %>
                     </div>
                     <div class="field full">
                       <label>Видимость узлов в JSON-подписке
