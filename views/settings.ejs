@@ -683,6 +683,36 @@
     </div>
   </section>
 
+  <% if (typeof ownDns !== 'undefined' && ownDns) { %>
+  <section class="card span-6" data-settings-key="dns">
+    <h2>Собственный DNS-сервер</h2>
+    <div class="kv-list">
+      <div class="kv-item">
+        <strong><%= ownDns.enabled ? 'Включён' : 'Выключен' %></strong>
+        <% if (!ownDns.installed) { %>
+          <p class="hint">Обновите образ Nexus, чтобы установить резолвер Unbound.</p>
+        <% } %>
+        <% if (ownDns.enabled && ownDns.endpoint) { %>
+          <label class="field"><span>Адрес DNS по HTTPS</span>
+            <input id="panel-dns-endpoint" type="text" value="<%= ownDns.endpoint %>" readonly />
+          </label>
+          <button type="button" class="secondary" onclick="copyText(document.getElementById('panel-dns-endpoint').value, this)">Скопировать адрес</button>
+          <p class="hint">Вставьте адрес в ручные DNS в Nexus или в приложение с поддержкой DoH. Храните ссылку как ключ доступа.</p>
+        <% } %>
+        <p class="hint">При переносе восстановите резервную копию Nexus и направьте прежний HTTPS-домен на новый IP. Адрес DoH сохранится.</p>
+        <form method="post" action="/settings/panel-dns" class="actions">
+          <% if (ownDns.enabled) { %>
+            <button type="submit" class="secondary" name="action" value="test">Проверить DNS</button>
+            <button type="submit" class="secondary" name="action" value="disable">Выключить DNS</button>
+          <% } else { %>
+            <button type="submit" class="btn-main" name="action" value="enable" <%= ownDns.installed ? '' : 'disabled' %>>Включить DNS-сервер</button>
+          <% } %>
+        </form>
+      </div>
+    </div>
+  </section>
+  <% } %>
+
   <section class="card span-6 settings-security-card" data-settings-key="security">
     <h2><span class="section-icon" aria-hidden="true">🔒</span>Безопасность</h2>
     <form method="post" action="/settings/security" class="form-grid security-settings-form">

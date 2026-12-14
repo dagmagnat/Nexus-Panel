@@ -21,7 +21,7 @@ ARG NPM_FETCH_RETRIES=2
 
 # better-sqlite3 is native. Build tools are needed only while npm installs modules.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates python3 make g++ \
+ && apt-get install -y --no-install-recommends ca-certificates python3 make g++ unbound dns-root-data \
  && rm -rf /var/lib/apt/lists/*
 
 # Keep dependency resolution reproducible in production builds.

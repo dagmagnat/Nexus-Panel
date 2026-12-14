@@ -138,6 +138,24 @@ test('personal DNS labels identify the host and invalid manual DNS identifies it
   assert.equal(parseDirectDnsServers('manual','5.230.173.140\n8.8.8.8\n8.8.4.4\n1.1.1.1\n1.0.0.1').length,5);
 });
 
+test('legacy personal presets appear as manual DNS in the original order', () => {
+  const { dnsEditorSelection } = require('../lib_json_routing_dns');
+  const personal = {
+    address: '192.0.2.53', dohUrl: 'https://dns.example.test/dns-query',
+    secondary: { address: '198.51.100.53' }
+  };
+  const saved = ['doh_personal', 'google', 'personal_secondary'];
+  const editor = dnsEditorSelection(saved, '8.8.8.8\n1.1.1.1', personal);
+  assert.deepEqual(editor, {
+    presets: ['manual'],
+    custom: 'https://dns.example.test/dns-query\n8.8.8.8\n8.8.4.4\n198.51.100.53\n1.1.1.1'
+  });
+  assert.deepEqual(saved, ['doh_personal', 'google', 'personal_secondary']);
+  assert.deepEqual(dnsEditorSelection(['doh_cloudflare'], '192.0.2.53', personal), {
+    presets: ['doh_cloudflare'], custom: '192.0.2.53'
+  });
+});
+
 test('INCY conversion removes duplicate Google DoH within a scope and retains fallback timeout', () => {
   const {prepareIncyAutoSelectDns}=require('../lib_json_routing_dns');
   const scope={tag:'nexus-dns-list',domains:['geosite:youtube'],skipFallback:true};

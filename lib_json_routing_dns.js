@@ -71,6 +71,21 @@ function personalDnsGroups(value = {}) {
   });
 }
 
+// Convert only the editor representation. Previously issued configurations
+// keep their DNS order, and saved legacy settings remain readable.
+function dnsEditorSelection(preset, custom, personalDns, combined = false) {
+  const keys = Array.isArray(preset) ? preset : [preset];
+  if (!keys.some(key => /^(?:doh_)?personal(?:_secondary)?$/.test(key))) {
+    return { presets: keys, custom };
+  }
+  const options = Object.fromEntries([...personalDnsGroups(personalDns), ...RULE_DNS_GROUPS]
+    .flatMap(group => group.options.map(option => [option.value, option.addresses])));
+  if (combined) options['cloudflare-google'] = ['1.1.1.1', '8.8.8.8'];
+  const addresses = keys.flatMap(key => options[key] || []);
+  const manual = String(custom || '').split(/[\n,;]+/).map(entry => entry.trim()).filter(Boolean);
+  return { presets: ['manual'], custom: [...new Set([...addresses, ...manual])].join('\n') };
+}
+
 function prepareIncyAutoSelectDns(dns) {
   if (!Array.isArray(dns?.servers)) return;
   const googleDoh = {
@@ -161,7 +176,7 @@ function parseDirectDnsServers(preset, custom, personalDns = {}) {
   }
   if (String(custom || '').length > 4096) throw new Error('Список DNS для direct слишком большой.');
   const lines = String(custom || '').split(/[\n,;]+/).map(x => x.trim()).filter(Boolean);
-  if (lines.length > 8) throw new Error('Укажи не более 8 ручных DNS для direct.');
+  if (lines.length > 32) throw new Error('Укажите не более 32 ручных DNS для правила.');
   const ownOptions = personalDnsGroups(personalDns).flatMap(group => group.options);
   const selected = presets.flatMap(key => {
     const own = ownOptions.find(option => option.value === key);
@@ -258,6 +273,6 @@ function applyJsonRoutingDns(config, routing, { active = false, mode = '', direc
 }
 
 module.exports = {
-  RULE_DNS_GROUPS, personalDnsSettings, personalDnsGroups, directDnsSettings, parseDirectDnsServers, applyJsonRoutingDns,
+  RULE_DNS_GROUPS, personalDnsSettings, personalDnsGroups, dnsEditorSelection, directDnsSettings, parseDirectDnsServers, applyJsonRoutingDns,
   prepareJsonDns, prepareIncyAutoSelectDns, DIRECT_DNS_TAG, PROXY_DNS_TAG
 };

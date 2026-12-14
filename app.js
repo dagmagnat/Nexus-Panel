@@ -31,7 +31,8 @@ const { initClientDirectory, queryClientDirectory } = require('./lib_client_dire
 const { deviceRefreshPolicy, applyDeviceRefreshPolicy } = require('./lib_device_refresh');
 const { createAsyncReadCache, cooperativeMap, yieldToRequests } = require('./lib_performance');
 const { supportAccess, supportReasonText, parseSupportDays, initSupportSchema } = require('./lib_expired_support');
-const { RULE_DNS_GROUPS, personalDnsSettings, personalDnsGroups, directDnsSettings, parseDirectDnsServers, applyJsonRoutingDns, prepareJsonDns, prepareIncyAutoSelectDns } = require('./lib_json_routing_dns');
+const { RULE_DNS_GROUPS, personalDnsSettings, personalDnsGroups, dnsEditorSelection, directDnsSettings, parseDirectDnsServers, applyJsonRoutingDns, prepareJsonDns, prepareIncyAutoSelectDns } = require('./lib_json_routing_dns');
+const panelDns = require('./lib_panel_dns');
 const { parseRoutingGroups, assignmentsFromGroups, policyForGroup } = require('./lib_routing_groups');
 const { udp443FormValue, nodeVisionFlow, applyNodeUdp443 } = require('./lib_node_udp443');
 const { mlkemFormValue, appendRealityHint } = require('./lib_reality_compat');
@@ -969,6 +970,8 @@ app.use((req, res, next) => {
   if (SESSION_SECURE) res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   next();
 });
+// DoH clients authenticate with their private URL, outside browser sessions.
+panelDns.attachPanelDns(app, getPanelDnsConfig);
 app.use(bodyParser.urlencoded({ extended: true, limit: '2mb', verify: (req, res, buffer) => { req.rawFormBody = buffer; } }));
 
 // Cache-Control for dynamic CSS that changes per user preferences
@@ -5852,6 +5855,11 @@ function getSettingRaw(key) {
 
 function getPanelPublicUrl() {
   return normalizePublicUrl(getSetting('panel_public_url', process.env.PANEL_PUBLIC_URL || BASE_URL), process.env.PANEL_PUBLIC_URL || BASE_URL);
+}
+
+function getPanelDnsConfig() {
+  try { return JSON.parse(getSetting('panel_dns_config', '{}')) || {}; }
+  catch { return {}; }
 }
 
 function getCurrentPanelAccessKey() {
@@ -14682,12 +14690,16 @@ app.get('/routing', requireAuth, (req, res) => {
   const routableNodes = db.prepare(`SELECT * FROM nodes WHERE node_type != ? ORDER BY ${nodeOrderSql()}`).all(NODE_TYPE_H1CLOUD)
     .filter(node => (Number(node.enabled) === 1 || savedRuleNodes.has(Number(node.id))) && isClientManagedNode(node))
     .map(enrichNodeWithCachedTransport);
+  const dnsEditor = dnsEditorSelection(cfg.dnsPresets || cfg.dnsPreset, cfg.dnsCustom, cfg.personalDns, true);
+  const routingGroups = getRoutingGroupsForEditor(cfg, routableNodes.filter(n => n.inbound_protocol !== 'amneziawg').map(n => Number(n.id)))
+    .map(rule => {
+      const { presets, custom } = dnsEditorSelection(rule.directDnsPreset, rule.directDnsCustom, cfg.personalDns);
+      return { ...rule, directDnsPreset: presets.filter(Boolean), directDnsCustom: custom };
+    });
   render(res, 'routing', {
     priorityReserveNodeIds: getAutoSelectProfiles().flatMap(profile => profile.emergencyNodeIds || []),
     routingPresets: ROUTING_PRESETS,
-    ruleDnsGroups: [...personalDnsGroups(cfg.personalDns), ...RULE_DNS_GROUPS],
-    personalDns: cfg.personalDns,
-    personalDnsTitle: personalDnsGroups(cfg.personalDns)[0]?.label || 'DNS-сервер',
+    ruleDnsGroups: RULE_DNS_GROUPS,
     selectedPresets: cfg.presets,
     customDomainsText: (cfg.customDomains || []).join('\n'),
     customIpsText: (cfg.customIps || []).join('\n'),
@@ -14704,9 +14716,9 @@ app.get('/routing', requireAuth, (req, res) => {
     happRoutingProfileEnabled: cfg.happRoutingProfileEnabled === true,
     happRoutingForceUpdate: cfg.happRoutingForceUpdate !== false,
     happRoutingJsonExample: `${getPublicSubBaseUrl()}/happ-routing-json/<slug>`,
-    dnsPreset: cfg.dnsPreset || 'cloudflare',
-    dnsPresets: cfg.dnsPresets || [cfg.dnsPreset || 'cloudflare'],
-    dnsCustomText: cfg.dnsCustom || '',
+    dnsPreset: dnsEditor.presets[0] || 'manual',
+    dnsPresets: dnsEditor.presets,
+    dnsCustomText: dnsEditor.custom || '',
     directDnsEnabled: cfg.directDnsEnabled === true,
     directDnsPreset: cfg.directDnsPreset || 'doh_yandex',
     directDnsCustomText: cfg.directDnsCustom || '',
@@ -14715,7 +14727,7 @@ app.get('/routing', requireAuth, (req, res) => {
     routingEnabled: cfg.enabled !== false,
     routingAllNodes: cfg.allNodes !== false,
     routingExcludedNodeIds: cfg.excludedNodeIds || [],
-    routingGroups: getRoutingGroupsForEditor(cfg, routableNodes.filter(n => n.inbound_protocol !== 'amneziawg').map(n => Number(n.id))),
+    routingGroups,
     routingProxyNodeId: Number(cfg.proxyNodeId || 0),
     nodes: routableNodes,
     proxyDomains: getRoutingProxyDomains(),
@@ -15002,8 +15014,14 @@ app.get('/settings', requireAuth, async (req, res) => {
   const currentUser = access.user(req.session.userId);
   const projectUpdateStatus = await getProjectUpdateStatus(req.query.check_update === '1');
   const routingCfg = getRoutingConfig();
+  const ownDns = getPanelDnsConfig();
 
   render(res, 'settings', {
+    ownDns: currentUser?.is_owner ? {
+      installed: panelDns.isInstalled(),
+      enabled: ownDns.enabled === true,
+      endpoint: panelDns.endpoint(ownDns)
+    } : null,
     subscriptionName,
     subscriptionBrandTagline: getSubscriptionBrandTagline(),
     subscriptionRevision: getSubscriptionRevision(),
@@ -15116,6 +15134,33 @@ app.get('/settings', requireAuth, async (req, res) => {
     dnsCustomText: routingCfg.dnsCustom || '',
     routingEnabled: routingCfg.enabled !== false
   });
+});
+
+app.post('/settings/panel-dns', requireAuth, async (req, res) => {
+  if (!access.user(req.session.userId)?.is_owner) return res.sendStatus(403);
+  const redirect = (kind, message) => res.redirect(`/settings?settings_tab=settings-tab-dns&${kind}=${encodeURIComponent(message)}`);
+  try {
+    let config = getPanelDnsConfig();
+    if (req.body.action === 'disable') {
+      setSetting('panel_dns_config', JSON.stringify({ ...config, enabled: false }));
+      panelDns.stopResolver();
+      return redirect('message', 'DNS панели выключен.');
+    }
+    if (req.body.action !== 'enable' && req.body.action !== 'test') return res.sendStatus(400);
+    if (req.body.action === 'test' && !config.enabled) throw new Error('Сначала включите DNS панели.');
+    const origin = config.origin || panelDns.panelDnsOrigin(getPanelPublicUrl());
+    if (!req.secure) throw new Error('Откройте настройки по HTTPS через публичный домен панели.');
+    await panelDns.testResolver();
+    if (req.body.action === 'enable') {
+      config = getPanelDnsConfig();
+      const key = /^[a-f0-9]{48}$/.test(config.key || '') ? config.key : randomBytes(24).toString('hex');
+      setSetting('panel_dns_config', JSON.stringify({ enabled: true, origin, key }));
+    }
+    return redirect('message', 'DNS панели получил ответ для example.org.');
+  } catch (error) {
+    if (!getPanelDnsConfig().enabled) panelDns.stopResolver();
+    return redirect('error', String(error.message || error));
+  }
 });
 
 
@@ -15746,6 +15791,7 @@ function restoreBackupPayload(payload) {
   repairHappTrafficInfoTemplate();
   backfillSchemaDefaults();
   seedDefaultSniProfiles();
+  if (!getPanelDnsConfig().enabled) panelDns.stopResolver();
 }
 
 app.get('/backup/download', requireAuth, (req, res) => {

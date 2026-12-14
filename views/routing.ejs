@@ -343,20 +343,6 @@
 
       </div>
       <div data-routing-panel="dns" id="routing-panel-dns">
-      <details class="routing-personal-dns">
-        <summary>DNS-серверы: <%= ruleDnsGroups.filter(group => group.options.some(option => /personal/.test(option.value))).map(group => group.label).join(', ') || personalDnsTitle %></summary>
-        <div class="form-grid" style="margin-top:12px">
-          <label class="field half"><span>IP DNS-сервера</span><input name="personal_dns_address" value="<%= personalDns.address %>" placeholder="IPv4 или IPv6" /></label>
-          <label class="field half"><span>Адрес DoH</span><input type="url" name="personal_dns_doh" value="<%= personalDns.dohUrl %>" placeholder="https://dns.example.com/dns-query" /></label>
-        </div>
-        <h4>Второй DNS-сервер</h4>
-        <div class="form-grid">
-          <label class="field half"><span>IP DNS-сервера</span><input name="personal_dns_secondary_address" value="<%= personalDns.secondary?.address || '' %>" placeholder="IPv4 или IPv6" /></label>
-          <label class="field half"><span>Адрес DoH</span><input type="url" name="personal_dns_secondary_doh" value="<%= personalDns.secondary?.dohUrl || '' %>" placeholder="https://dns1.example.com/dns-query" /></label>
-        </div>
-        <p class="hint">После сохранения сервер появится в основном выборе DNS и в каждом правиле. DNS правила имеет приоритет для доменов его списка.</p>
-      </details>
-
       <h3>Основной DNS для JSON-подписки</h3>
       <p class="hint">Используется для доменов без отдельного DNS в правиле. Включённый DNS списка имеет приоритет для совпавших доменов. Эти настройки применяются к DNS-запросам, которые обрабатывает клиент.</p>
       <div class="form-grid">
@@ -365,8 +351,9 @@
           <%- include('partials_dns_picker', { groups: [{ label: 'Комбинированный набор', options: [{ value: 'cloudflare-google', label: 'Cloudflare + Google · UDP/53' }] }, ...ruleDnsGroups], selected: dnsPresets, fieldName: 'dns_presets' }) %>
         </div>
         <div class="field half">
-          <label>Ручные DNS / DoH</label>
+          <label>Ручные DNS / DoH / DoT</label>
           <textarea name="dns_custom" rows="4" placeholder="1.1.1.1&#10;https://cloudflare-dns.com/dns-query"><%= dnsCustomText || '' %></textarea>
+          <small class="hint">По одному адресу в строке. Здесь можно указать DNS панели, другой DoH или обычный DNS по IPv4/IPv6.</small>
         </div>
       </div>
 
