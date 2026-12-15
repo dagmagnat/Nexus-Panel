@@ -10433,16 +10433,18 @@ function buildSubscriptionPortalModel(entries, clientRow) {
     : 0;
   const expired = summary.expiryTimeMs > 0 && summary.expiryTimeMs <= Date.now();
   const enabled = Number(clientRow?.enabled) === 1 && !expired;
+  const activationPending = isClientActivationPending(clientRow);
 
   return {
     login: String(clientRow?.login || ''),
     displayName: String(clientRow?.display_name || clientRow?.login || ''),
     enabled,
-    statusText: isClientActivationPending(clientRow) ? 'Ждёт активации' : (enabled ? 'Активна' : (expired ? 'Срок истёк' : 'Отключена')),
+    activationPending,
+    statusText: activationPending ? 'Ждёт активации' : (enabled ? 'Активна' : (expired ? 'Срок истёк' : 'Отключена')),
     deviceLimitText: getClientDeviceUsageText(clientRow),
     expiryTimeMs: summary.expiryTimeMs,
-    expiryText: isClientActivationPending(clientRow) ? 'После привязки устройства' : formatSubscriptionExpiry(summary.expiryTimeMs),
-    daysLeftText: isClientActivationPending(clientRow) ? `${clientRow.duration_days} дн. после активации` : getDaysLeftText(summary.expiryTimeMs),
+    expiryText: activationPending ? 'После привязки устройства' : formatSubscriptionExpiry(summary.expiryTimeMs),
+    daysLeftText: activationPending ? `${clientRow.duration_days} дн. после активации` : getDaysLeftText(summary.expiryTimeMs),
     uploadBytes: summary.uploadBytes,
     downloadBytes: summary.downloadBytes,
     usedBytes: summary.usedBytes,
@@ -20311,49 +20313,41 @@ async function scheduleClientInactivity() {
     if (result.disabled || result.deferred) console.log('Client inactivity:',JSON.stringify(result));
   } catch (e) { console.error('Client inactivity:',e.message); }
 }
+function standardPortalLinks(client) {
+  const slug = client.sub_slug;
+  const showJson = getSetting('show_json_links', '1') !== '0';
+  const showSub = getSetting('show_sub_links', '1') !== '0';
+  const json = showJson ? addQueryParam(buildPublicJsonUrl(slug), 'raw', '1') : '';
+  const plainSub = showSub ? buildPublicPlainSubUrl(slug) : '';
+  const incy = showSub ? (json ? addQueryParam(json, 'format', 'incy') : plainSub) : '';
+  const manual = [];
+  if (showSub) {
+    manual.push(
+      { label: 'SUB', url: buildPublicSubUrl(slug) },
+      { label: 'SUB для v2RayTun', url: plainSub },
+      { label: 'Hiddify SUB', url: buildPublicHiddifyUrl(slug) }
+    );
+  }
+  if (getSetting('show_happ_links', '0') !== '0') {
+    manual.push({ label: 'Happ SUB', url: buildPublicHappUrl(slug) });
+  }
+  return {
+    happ: json ? 'happ://add/' + json : '',
+    happImportUrl: json,
+    incy: incy ? 'incy://import/' + incy : '',
+    incyImportUrl: incy,
+    manual,
+    description: getSubscriptionBrandTagline()
+  };
+}
+
 require('./lib_subscription_migration_routes').attachSubscriptionMigrationRoutes({
   app, db, migration: subscriptionMigration, karingLinks, routerNodes: listRouterNodeLinks,
-  shortPortalUrl: portalAccess.shortUrl, requireAuth, render,
+  shortPortalUrl: portalAccess.shortUrl, requireAuth, render, standardPortalLinks,
   subscriptionName: () => getSetting('subscription_name', DEFAULT_SUBSCRIPTION_NAME),
   billing: subscriptionBilling,
   supportUrl: () => getSubscriptionSupportMeta().url,
   portalModel: async client => buildSubscriptionPortalModel(await buildSubscriptionEntries(client, true), client)
-});
-
-app.get('/open/:slug', async (req, res) => {
-  const client = db.prepare('SELECT * FROM clients WHERE sub_slug = ? AND enabled = 1').get(req.params.slug);
-  if (!client) return res.status(404).send('Subscription not found');
-
-  const entries = await buildSubscriptionEntries(client, true);
-  const subscriptionName = getSetting('subscription_name', DEFAULT_SUBSCRIPTION_NAME);
-
-  render(res, 'open_sub', {
-    client,
-    subscriptionName,
-    subscriptionBrandTagline: getSubscriptionBrandTagline(),
-    subscription: buildSubscriptionPortalModel(entries, client),
-    subUrl: buildPublicSubUrl(client.sub_slug),
-    plainSubUrl: buildPublicPlainSubUrl(client.sub_slug),
-    hiddifyUrl: buildPublicHiddifyUrl(client.sub_slug),
-    jsonUrl: buildPublicJsonUrl(client.sub_slug),
-    jsonRawUrl: addQueryParam(buildPublicJsonUrl(client.sub_slug), 'raw', '1'),
-    happUrl: buildPublicHappUrl(client.sub_slug),
-    karing: karingLinks.links(client),
-    statusUrl: `${getPublicSubBaseUrl()}/open/${encodeURIComponent(client.sub_slug)}/status`,
-    baseUrl: getPublicSubBaseUrl(),
-    hasH1CloudSub: false,
-    showSubLinks: getSetting('show_sub_links', '1') !== '0',
-    showJsonLinks: getSetting('show_json_links', '1') !== '0',
-    showHappLinks: getSetting('show_happ_links', '0') !== '0',
-    supportNote: getSubscriptionSupportNote(),
-    supportUrl: getSubscriptionSupportUrl(),
-    appDownloads: {
-      happ: 'https://www.happ.su/main',
-      incy: 'https://incy.cc/',
-      v2rayTun: 'https://v2raytun.com/',
-      hiddify: 'https://hiddify.com/'
-    }
-  });
 });
 
 app.get('/healthz', async (req, res) => {

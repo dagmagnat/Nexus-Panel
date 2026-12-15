@@ -20,7 +20,7 @@ const apps = {
 function appLink(app) { return document.getElementById(app + '-link'); }
 function copyValue(app) { const link = appLink(app); return link.dataset.importUrl || link.getAttribute('href'); }
 const preferredApp = location.hash === '#karing' ? 'karing' : preference('app');
-let selectedApp = appLink(preferredApp) ? preferredApp : 'happ';
+let selectedApp = appLink(preferredApp) ? preferredApp : $('[data-app][aria-pressed="true"]').dataset.app;
 const platforms={ios:'iPhone / iPad',android:'Android',windows:'Windows',mac:'macOS',linux:'Linux'};
 const ua=navigator.userAgent,automatic=/Android/i.test(ua)?'android':/iPhone|iPad/i.test(ua)||(/Macintosh/i.test(ua)&&navigator.maxTouchPoints>1)?'ios':/Mac/i.test(ua)?'mac':/Linux/i.test(ua)?'linux':'windows';
 let selectedPlatform=platforms[preference('platform')]?preference('platform'):automatic;
@@ -65,6 +65,7 @@ $('#copy-main-connection')?.addEventListener('click',()=>copy(copyValue(selected
 $('#copy-connection').addEventListener('click',()=>copy(copyValue(selectedApp), selectedApp === 'karing' ? 'Ссылка скопирована. При импорте в Karing включите X-HWID.' : 'Ключ скопирован. Импортируйте его в '+apps[selectedApp].label+'.'));
 $('#share-connection').addEventListener('click',async()=>{const text=appLink(selectedApp).getAttribute('href');if(navigator.share){try{await navigator.share({title:document.title,text});}catch(e){if(e.name!=='AbortError')await copy(text,'Ключ скопирован — отправьте его на другое устройство.');}}else await copy(text,'Ключ скопирован — отправьте его на другое устройство.');});
 $$('[data-payment-copy]').forEach(b=>b.addEventListener('click',()=>copy(b.dataset.paymentCopy,'Скопировано: '+b.dataset.paymentCopy)));
+$$('[data-subscription-copy]').forEach(b=>b.addEventListener('click',()=>copy(b.dataset.subscriptionCopy,'Ссылка подписки скопирована.')));
 $$('form[data-confirm]').forEach(f=>f.addEventListener('submit',e=>{if(!window.confirm(f.dataset.confirm))e.preventDefault();}));
 function viewFromHash(hash){return hash==='#devices'?'devices':hash==='#traffic'?'traffic':hash==='#renew'||hash.startsWith('#order-')?'shop':'subscription';}
 function showView(hash,scroll){const view=viewFromHash(hash);document.body.dataset.view=view;document.body.dataset.enhanced='1';$$('[data-tab-panel]').forEach(p=>p.hidden=p.dataset.tabPanel!==view);$$('[data-tab]').forEach(a=>{if(a.dataset.tab===view)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});if(scroll)window.scrollTo({top:0,behavior:'instant'});if(hash.startsWith('#order-')){const order=document.getElementById(hash.slice(1));if(order){order.scrollIntoView({block:'start'});order.focus({preventScroll:true});}}}

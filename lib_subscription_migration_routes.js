@@ -1,9 +1,13 @@
 'use strict';
 const QRCode=require('qrcode');
-function attachSubscriptionMigrationRoutes({ app, db, migration, karingLinks, routerNodes, shortPortalUrl, requireAuth, render, subscriptionName, portalModel, billing, supportUrl=()=>'' }) {
+function attachSubscriptionMigrationRoutes({ app, db, migration, karingLinks, routerNodes, shortPortalUrl, requireAuth, render, subscriptionName, standardPortalLinks, portalModel, billing, supportUrl=()=>'' }) {
   let bulk = { running: false, total: 0, done: 0, errors: [] };
   const back = (res, message, error = false) => res.redirect('/subscription-migration?' + (error ? 'error=' : 'message=') + encodeURIComponent(message));
   const karingQrUrl = client => shortPortalUrl(client) + '?app=karing';
+  const portalLinks = client => ({
+    ...(migration.links(client) || standardPortalLinks(client)),
+    karing: karingLinks.links(client)
+  });
   app.get('/subscription-migration', requireAuth, (req, res) => {
     const rows = db.prepare(`SELECT c.id,c.login,c.display_name,c.sub_slug,m.mode,m.happ_enc,
       (SELECT COUNT(*) FROM subscription_devices d WHERE d.client_id=c.id AND d.app_name='Happ') AS happ_devices,
@@ -67,26 +71,24 @@ function attachSubscriptionMigrationRoutes({ app, db, migration, karingLinks, ro
     if(!req.portalAccount||!req.portalClient)return res.sendStatus(403);
     const appName=req.query.app===undefined?'happ':req.query.app;
     if(!['happ','incy','karing'].includes(appName))return res.sendStatus(400);
-    const links=migration.links(req.portalClient);
-    const link = appName === 'karing' ? karingQrUrl(req.portalClient) : links?.[appName];
-    if(!link)return res.sendStatus(404);
     try{
+      const links = portalLinks(req.portalClient);
+      const link = appName === 'karing' ? karingQrUrl(req.portalClient) : links[appName];
+      if (!link) return res.sendStatus(404);
       const png=await QRCode.toBuffer(link,{type:'png',width:360,margin:4,errorCorrectionLevel:'L'});
       res.setHeader('Cache-Control','private, no-store, max-age=0');
       res.setHeader('X-Content-Type-Options','nosniff');
       res.type('png').send(png);
     }catch(_){res.status(503).send('Не удалось создать QR-код. Используйте копирование ключа.');}
   });
-  app.get('/open/:slug', async (req, res, next) => {
-    const client = db.prepare('SELECT * FROM clients WHERE sub_slug=?').get(req.params.slug);
-    if (!client) return next();
-    const links = migration.links(client);
-    if (!links) return next();
+  app.get('/open/:slug', async (req, res) => {
+    const client = req.portalClient;
+    if (!req.portalAccount || !client) return res.sendStatus(403);
     try {
       const account = await portalModel(client);
       res.setHeader('Cache-Control', 'private, no-store, max-age=0');
       res.setHeader('Referrer-Policy', 'no-referrer');
-      render(res, 'subscription_account', { portalClient:client, account, links: { ...links, karing: karingLinks?.links(client) }, billing:await billing.portal(client), notice:String(req.portalNotice||req.query.notice||'').slice(0,500), subscriptionName: subscriptionName(), supportUrl: supportUrl() });
+      render(res, 'subscription_account', { portalClient:client, account, links:portalLinks(client), billing:await billing.portal(client), notice:String(req.portalNotice||req.query.notice||'').slice(0,500), subscriptionName: subscriptionName(), supportUrl: supportUrl() });
     } catch (_) { res.status(503).send('Кабинет временно недоступен. Обновите страницу немного позже.'); }
   });
 }

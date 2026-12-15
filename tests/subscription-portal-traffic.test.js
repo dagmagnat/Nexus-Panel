@@ -621,6 +621,87 @@ test('clean URL setting saves on/off, controls all client links, preserves route
   assert.equal((await fetch(`http://127.0.0.1:${app.port}/${slug}`)).status,200,'clean URL still works after disabling and restarting');
 });
 
+test('a short cabinet link renders the new account before activation or migration', { timeout: 45000 }, async t => {
+  const dataDir = fs.mkdtempSync(path.join(projectRoot, '.tmp-pending-cabinet-'));
+  let app;
+  let db;
+  t.after(async () => {
+    await stopApp(app);
+    db?.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  app = await startApp(dataDir);
+  db = new Database(path.join(dataDir, 'app.db'));
+  const id = Number(db.prepare(`INSERT INTO clients
+    (login, display_name, uuid, sub_slug, enabled, start_on_activation, duration_days, expiry_time, device_limit)
+    VALUES ('new-trial', 'New Trial', 'a6435572-b2cf-498c-84aa-904a3222fd23', 'pending-trial', 1, 1, 3, 0, 2)`
+  ).run().lastInsertRowid);
+  const base = `http://127.0.0.1:${app.port}`;
+  const { createPortalAccess } = require('../lib_portal_access');
+  const access = createPortalAccess({ db, secret: appSecret, baseUrl: () => base });
+  const client = db.prepare('SELECT * FROM clients WHERE id = ?').get(id);
+  const entry = await fetch(access.shortUrl(client), { redirect: 'manual' });
+  assert.equal(entry.status, 303);
+  assert.equal(entry.headers.get('location'), '/account');
+  const cookie = entry.headers.getSetCookie().map(value => value.split(';')[0]).join('; ');
+  const headers = { cookie };
+  assert.equal((await fetch(base + '/account')).status, 401);
+  assert.equal((await fetch(base + '/account/connection-qr')).status, 401);
+
+  const account = await fetch(base + '/account', { headers });
+  assert.equal(account.status, 200);
+  assert.match(account.headers.get('cache-control'), /no-store/);
+  const html = await account.text();
+  assert.match(html, /Ваша подписка/);
+  assert.match(html, /Ждёт активации/);
+  assert.match(html, /3 дн\. после активации/);
+  assert.match(html, /happ:\/\/add\/[^"]+pending-trial\?raw=1/);
+  assert.match(html, /incy:\/\/import\/[^"]+pending-trial\?raw=1&amp;format=incy/);
+  for (const appName of ['happ', 'incy', 'karing']) {
+    const qr = await fetch(base + '/account/connection-qr?app=' + appName, { headers });
+    assert.equal(qr.status, 200);
+    assert.match(qr.headers.get('content-type'), /image\/png/);
+  }
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM subscription_migrations WHERE client_id = ?').get(id).n, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM subscription_devices WHERE client_id = ?').get(id).n, 0);
+  const after = db.prepare('SELECT * FROM clients WHERE id = ?').get(id);
+  assert.equal(after.expiry_time, client.expiry_time);
+  assert.equal(after.activation_started_at, client.activation_started_at);
+
+  db.prepare("UPDATE app_settings SET value = '0' WHERE key IN ('show_json_links', 'show_sub_links')").run();
+  const restricted = await fetch(base + '/account', { headers });
+  assert.equal(restricted.status, 200);
+  const restrictedHtml = await restricted.text();
+  assert.match(restrictedHtml, /data-app="karing" aria-pressed="true"/);
+  assert.doesNotMatch(restrictedHtml, /pending-trial\?raw=1|data-app="happ"|data-app="incy"/);
+  assert.equal((await fetch(base + '/account/connection-qr?app=happ', { headers })).status, 404);
+  db.prepare("UPDATE app_settings SET value = '1' WHERE key IN ('show_json_links', 'show_sub_links')").run();
+
+  db.prepare('UPDATE clients SET enabled = 0, start_on_activation = 0 WHERE id = ?').run(id);
+  const disabled = await fetch(base + '/account', { headers });
+  assert.equal(disabled.status, 200);
+  assert.match(await disabled.text(), /Ваша подписка[\s\S]*Отключена/);
+
+  const happLink = 'happ://crypt5/dGVzdA==';
+  const incyLink = 'incy://crypt1/test';
+  db.prepare(`INSERT INTO subscription_migrations (client_id, source_hash, source_enc, happ_enc, incy_enc, mode)
+    VALUES (?, ?, ?, ?, ?, 'retired')`).run(id, 'fixture', encrypt('source-token', appSecret),
+    encrypt(happLink, appSecret), encrypt(incyLink, appSecret));
+  const prepared = await fetch(base + '/account', { headers });
+  assert.equal(prepared.status, 200);
+  const preparedHtml = await prepared.text();
+  assert.match(preparedHtml, /Ваша подписка/);
+  assert.ok(preparedHtml.includes(happLink));
+  assert.ok(preparedHtml.includes(incyLink));
+  assert.doesNotMatch(preparedHtml, /happ:\/\/add\//);
+  const preparedQr = await fetch(base + '/account/connection-qr?app=happ', { headers });
+  assert.equal(preparedQr.status, 200);
+  assert.deepEqual(Buffer.from(await preparedQr.arrayBuffer()), await require('qrcode').toBuffer(happLink, {
+    type: 'png', width: 360, margin: 4, errorCorrectionLevel: 'L'
+  }));
+  assert.equal(db.prepare('SELECT mode FROM subscription_migrations WHERE client_id = ?').get(id).mode, 'retired');
+});
+
 test('client actions target the whole directory and app links serve a protected Karing subscription', { timeout: 60000 }, async t => {
   const dataDir = fs.mkdtempSync(path.join(projectRoot, '.tmp-client-workflows-'));
   const mock = await startMock3xui();

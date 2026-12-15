@@ -1,7 +1,7 @@
 <%
 const cfg=billing.config, devices=billing.devices||[], nodes=account.nodes||[];
 const limit=Number(portalClient.device_limit)||0, full=limit>0&&devices.length>=limit;
-const expired=billing.button.expired, finite=Number(account.expiryTimeMs)>0;
+const expired=!account.activationPending&&billing.button.expired, finite=!account.activationPending&&Number(account.expiryTimeMs)>0;
 const minuteTest=portalClient.deadline_mode==='minute';
 const minutes=finite?Math.max(0,Math.ceil((account.expiryTimeMs-Date.now())/60000)):0;
 const days=finite?Math.max(0,Math.ceil((account.expiryTimeMs-Date.now())/86400000)):0;
@@ -9,17 +9,24 @@ const date=finite?new Date(account.expiryTimeMs):null;
 const formatBytes=n=>n>=1073741824?(n/1073741824).toLocaleString('ru-RU',{maximumFractionDigits:2})+' ГБ':(n/1048576).toLocaleString('ru-RU',{maximumFractionDigits:1})+' МБ';
 const exhausted=nodes.filter(n=>n.totalBytes>0&&n.usedBytes>=n.totalBytes).length;
 const help=typeof supportUrl==='string'&&/^(https?:\/\/|tg:\/\/)/i.test(supportUrl)?supportUrl:'';
+const apps=[
+  {id:'happ', label:'Happ', logo:'H', install:'https://www.happ.su/main', open:links.happ, importUrl:links.happImportUrl},
+  {id:'incy', label:'INCY', logo:'INCY', install:'https://incy.cc/', open:links.incy, importUrl:links.incyImportUrl},
+  {id:'karing', label:'Karing', logo:'K', install:'https://karing.app/download', open:links.karing.open, importUrl:links.karing.url}
+].filter(app=>app.open);
+const initialApp=apps[0];
 const icon=(name,cls='')=>'<svg class="icon '+cls+'" aria-hidden="true"><use href="#i-'+name+'"></use></svg>';
 %>
 <!doctype html><html lang="ru"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="#080e1b">
 <title><%= subscriptionName %> — личный кабинет</title>
+<% if(links.description){ %><meta name="description" content="<%= links.description %>"><% } %>
 <link rel="icon" type="image/png" href="/img/nexus-panel-tab-32.png?v=3">
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Личный кабинет">
 <link rel="stylesheet" href="/css/subscription-account.css?v=20261204-3">
-<script src="/js/subscription-account.js?v=20261204-2" defer></script>
+<script src="/js/subscription-account.js?v=20261215-1" defer></script>
 </head><body data-expired="<%= expired?'1':'0' %>" style="--accent:<%= cfg.activeColor %>;--accent-text:<%= cfg.activeTextColor %>;--danger:<%= cfg.expiredColor %>;--danger-text:<%= cfg.expiredTextColor %>">
 <svg class="svg-defs" xmlns="http://www.w3.org/2000/svg"><defs>
 <symbol id="i-home" viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v11h-6v-7H9v7H3Z"/></symbol>
@@ -42,7 +49,7 @@ const icon=(name,cls='')=>'<svg class="icon '+cls+'" aria-hidden="true"><use hre
 <% if(notice){ %><div class="notice" role="status"><%- icon('check') %><span><%= notice %></span></div><% } %>
 <main id="portal-main">
 <section data-tab-panel="subscription" aria-label="Подписка">
-<div class="page-heading"><div><span class="eyebrow"><%= portalClient.display_name || portalClient.login %></span><h1>Ваша подписка<span class="heading-dot">.</span></h1></div><span class="status-pill <%= expired?'is-expired':!account.enabled?'is-pending':'' %>"><span></span><%= account.statusText %></span></div>
+<div class="page-heading"><div><span class="eyebrow"><%= portalClient.display_name || portalClient.login %></span><h1>Ваша подписка<span class="heading-dot">.</span></h1></div><span class="status-pill <%= expired?'is-expired':(account.activationPending||!account.enabled)?'is-pending':'' %>"><span></span><%= account.statusText %></span></div>
 <div class="home-layout"><div class="home-summary">
 <% if(full||exhausted){ %><div class="card attention-card"><% if(exhausted){ %><div class="attention-row"><span class="tile-icon warning"><%- icon('chart') %></span><div><strong>Лимит на <%= exhausted %> узл. исчерпан</strong><small>Проверьте расход трафика</small></div><a href="#traffic" class="chip-button">Смотреть</a></div><% }if(full){ %><div class="attention-row"><span class="tile-icon warning"><%- icon('devices') %></span><div><strong>Все места устройств заняты</strong><small><%= devices.length %> из <%= limit %> · освободите или добавьте место</small></div><a href="#devices" class="chip-button">Открыть</a></div><% } %></div><% } %>
 <div class="card expiry-card <%= expired?'expired-card':'' %>"><div class="expiry-top"><div class="calendar-tile"><span><%= date?date.toLocaleDateString('ru-RU',{month:'short',timeZone:'Europe/Moscow'}).replace('.',''):'∞' %></span><strong><%= date?date.toLocaleDateString('ru-RU',{day:'numeric',timeZone:'Europe/Moscow'}):'∞' %></strong></div><div class="expiry-copy"><small><%= expired?'Срок подписки истёк':'Действует до' %></small><strong><%= finite?date.toLocaleDateString('ru-RU',{day:'numeric',month:'long',year:'numeric',timeZone:'Europe/Moscow'}):account.expiryText %><%= minuteTest&&date?' · '+date.toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/Moscow'}):'' %></strong><span><%= finite?(expired?'Продлите подписку, чтобы вернуться':('Ещё '+(minuteTest?minutes+' мин.':days+' дн.'))):account.daysLeftText %></span></div></div>
@@ -52,9 +59,19 @@ const icon=(name,cls='')=>'<svg class="icon '+cls+'" aria-hidden="true"><use hre
 </div>
 <div class="card connection-card"><div class="card-heading"><h2>Подключение</h2><span id="platform-hint">Выберите устройство</span></div>
 <div class="connection-setup"><p class="setup-label"><span>1</span> На каком устройстве подключаетесь?</p><div class="platforms" role="group" aria-label="Ваше устройство"><button type="button" data-platform="ios"><%- icon('devices') %><span class="platform-name">iOS</span></button><button type="button" data-platform="android"><%- icon('monitor') %><span class="platform-name">Android</span></button><button type="button" data-platform="windows"><%- icon('monitor') %><span class="platform-name">Windows</span></button><button type="button" data-platform="mac"><span>⌘</span><span class="platform-name">macOS</span></button><button type="button" data-platform="linux"><span>⌨</span><span class="platform-name">Linux</span></button></div>
-<p class="setup-label"><span>2</span> Выберите приложение</p><div class="app-choices" role="group" aria-label="Приложение для подключения"><button class="app-choice selected" data-app="happ" aria-pressed="true" type="button"><span class="app-logo happ-logo">H</span><span><strong>Happ</strong><small>Выбрано</small></span><span class="choice-dot"></span></button><button class="app-choice" data-app="incy" aria-pressed="false" type="button"><span class="app-logo incy-logo">INCY</span><span><strong>INCY</strong><small>Доступно</small></span><span class="choice-dot"></span></button><% if (links.karing) { %><button class="app-choice" data-app="karing" aria-pressed="false" type="button"><span class="app-logo karing-logo">K</span><span><strong>Karing</strong><small>Доступно</small></span><span class="choice-dot"></span></button><% } %></div>
-<a id="happ-link" class="sr-only" href="<%= links.happ %>" tabindex="-1" aria-hidden="true">Ключ Happ</a><a id="incy-link" class="sr-only" href="<%= links.incy %>" tabindex="-1" aria-hidden="true">Ключ INCY</a><% if (links.karing) { %><a id="karing-link" class="sr-only" href="<%= links.karing.open %>" data-import-url="<%= links.karing.url %>" tabindex="-1" aria-hidden="true">Подписка Karing</a><% } %>
-<div class="connection-action-slot"></div><p class="connection-next" id="connection-next">Установите приложение, затем добавьте подписку кнопкой подключения.</p><details class="connection-help setup-help"><summary>Как подключиться и что делать при ошибке?</summary><p>1. Установите выбранное приложение. 2. Нажмите «Подключиться» и подтвердите добавление подписки. 3. В приложении включите VPN.</p><p>Если приложение не открылось, скопируйте подписку и добавьте её через буфер обмена. При замене старой подписки сначала проверьте новую.</p><button type="button" class="copy-button" id="copy-main-connection">Скопировать подписку</button></details></div><div class="other-device"><div class="qr-frame"><img id="connection-qr" src="/account/connection-qr?app=happ" width="136" height="136" alt="QR-код подписки Happ для другого устройства"><span id="qr-error" hidden>QR недоступен</span></div><div class="other-copy"><h3>Подключить телефон</h3><p id="connection-qr-hint">Отсканируйте QR-код или отправьте ключ</p><button type="button" class="copy-button" id="copy-connection"><%- icon('copy') %>Скопировать подписку</button><button type="button" class="share-button" id="share-connection"><%- icon('share') %>Поделиться</button></div></div>
+<p class="setup-label"><span>2</span> Выберите приложение</p>
+<div class="app-choices" role="group" aria-label="Приложение для подключения">
+<% for(const app of apps){ const selected=app===initialApp; %>
+<button class="app-choice<%= selected?' selected':'' %>" data-app="<%= app.id %>" aria-pressed="<%= selected %>" type="button"><span class="app-logo <%= app.id %>-logo"><%= app.logo %></span><span><strong><%= app.label %></strong><small><%= selected?'Выбрано':'Доступно' %></small></span><span class="choice-dot"></span></button>
+<% } %>
+</div>
+<% for(const app of apps){ %>
+<a id="<%= app.id %>-link" class="sr-only" href="<%= app.open %>" <% if(app.importUrl){ %>data-import-url="<%= app.importUrl %>"<% } %> tabindex="-1" aria-hidden="true">Ключ <%= app.label %></a>
+<% } %>
+<div class="connection-action-slot"></div><p class="connection-next" id="connection-next">Установите приложение, затем добавьте подписку кнопкой подключения.</p><details class="connection-help setup-help"><summary>Как подключиться и что делать при ошибке?</summary><p>1. Установите выбранное приложение. 2. Нажмите «Подключиться» и подтвердите добавление подписки. 3. В приложении включите VPN.</p><p>Если приложение не открылось, скопируйте подписку и добавьте её через буфер обмена. При замене старой подписки сначала проверьте новую.</p><button type="button" class="copy-button" id="copy-main-connection">Скопировать подписку</button>
+<% if(links.manual?.length){ %><h3>Ссылки для ручного подключения</h3>
+<% for(const item of links.manual){ %><button type="button" class="copy-button" data-subscription-copy="<%= item.url %>">Скопировать <%= item.label %></button><% } %>
+<% } %></details></div><div class="other-device"><div class="qr-frame"><img id="connection-qr" src="/account/connection-qr?app=<%= initialApp.id %>" width="136" height="136" alt="QR-код подписки <%= initialApp.label %> для другого устройства"><span id="qr-error" hidden>QR недоступен</span></div><div class="other-copy"><h3>Подключить телефон</h3><p id="connection-qr-hint">Отсканируйте QR-код или отправьте ключ</p><button type="button" class="copy-button" id="copy-connection"><%- icon('copy') %>Скопировать подписку</button><button type="button" class="share-button" id="share-connection"><%- icon('share') %>Поделиться</button></div></div>
 
 </div></div>
 <p class="support-line"><% if(help){ %>Не получается подключиться? <a href="<%= help %>" target="_blank" rel="noreferrer">Напишите нам</a><% }else{ %>Подключение и управление подпиской — в одном месте.<% } %></p>
@@ -65,6 +82,6 @@ const icon=(name,cls='')=>'<svg class="icon '+cls+'" aria-hidden="true"><use hre
 <p class="page-note">Расход обновляется по данным серверов.</p><% if(help){ %><a class="text-link" href="<%= help %>" target="_blank" rel="noreferrer">Нужен дополнительный трафик? Напишите нам <%- icon('arrow') %></a><% } %></section>
 <%- include('subscription_account_controls',{icon,limit,full,help}) %>
 </main></div>
-<div class="portal-dock"><div class="connect-bar" id="connect-bar"><% if(expired){ %><a class="expired-connect" href="#renew"><%= cfg.expiredButtonText %><%- icon('arrow') %></a><% } %><a id="install-app" class="install-button" href="https://www.happ.su/main" target="_blank" rel="noreferrer" aria-label="Установить Happ"><%- icon('download') %><span class="install-label">Установить Happ</span></a><a class="connect-button" id="connect-app" href="<%= links.happ %>"><span class="app-logo happ-logo" id="connect-logo">H</span><span id="connect-label">Подключиться в Happ</span><%- icon('arrow') %></a></div><% if(cfg.enabled){ %><div class="shop-bar"><button class="button primary" form="renewal-form" type="submit">Перейти к оплате <span id="dock-price"></span><%- icon('arrow') %></button></div><% } %><nav class="bottom-nav" aria-label="Разделы кабинета"><a href="#subscription" data-tab="subscription" aria-current="page"><%- icon('home') %><span>Подписка</span></a><a href="#traffic" data-tab="traffic"><%- icon('chart') %><span>Трафик</span></a><a href="#devices" data-tab="devices"><%- icon('devices') %><span>Устройства</span></a><a href="#renew" data-tab="shop"><%- icon('bag') %><span>Магазин</span></a></nav></div>
+<div class="portal-dock"><div class="connect-bar" id="connect-bar"><% if(expired){ %><a class="expired-connect" href="#renew"><%= cfg.expiredButtonText %><%- icon('arrow') %></a><% } %><a id="install-app" class="install-button" href="<%= initialApp.install %>" target="_blank" rel="noreferrer" aria-label="Установить <%= initialApp.label %>"><%- icon('download') %><span class="install-label">Установить <%= initialApp.label %></span></a><a class="connect-button" id="connect-app" href="<%= initialApp.open %>"><span class="app-logo <%= initialApp.id %>-logo" id="connect-logo"><%= initialApp.logo %></span><span id="connect-label">Подключиться в <%= initialApp.label %></span><%- icon('arrow') %></a></div><% if(cfg.enabled){ %><div class="shop-bar"><button class="button primary" form="renewal-form" type="submit">Перейти к оплате <span id="dock-price"></span><%- icon('arrow') %></button></div><% } %><nav class="bottom-nav" aria-label="Разделы кабинета"><a href="#subscription" data-tab="subscription" aria-current="page"><%- icon('home') %><span>Подписка</span></a><a href="#traffic" data-tab="traffic"><%- icon('chart') %><span>Трафик</span></a><a href="#devices" data-tab="devices"><%- icon('devices') %><span>Устройства</span></a><a href="#renew" data-tab="shop"><%- icon('bag') %><span>Магазин</span></a></nav></div>
 <p class="toast" id="portal-status" role="status" aria-live="polite"></p>
 </body></html>
