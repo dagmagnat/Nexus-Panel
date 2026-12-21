@@ -3633,6 +3633,7 @@ async function buildSubscriptionEntriesForRequest(req, res, clientRow, options =
     res.locals.subscriptionMigration = migration;
     clientRow.__privatePortalUrl = migration.portal;
     if (migration.notify) clientRow.__migrationNotice = `👤 Личный кабинет → 🔗\n📲 Подключение: Happ / INCY`;
+    if (migration.notify) clientRow.__showLteInfoOnMigration = deviceState.allowed && !migration.blocked && !activationPending;
     if (migration.blocked && deviceState.allowed) {
       applySubscriptionDeviceHeaders(res, deviceState);
       res.setHeader('x-nexus-subscription-migration', 'required');
@@ -3773,8 +3774,54 @@ function renderTemplate(template, vars) {
   });
 }
 
+function getLteInfoSettings() {
+  let saved;
+  try { saved = JSON.parse(getSetting('subscription_lte_info', '{}')); } catch (_) {}
+  return {
+    label: sanitizeSubscriptionDeviceText(saved?.label, 24) || 'LTE',
+    nodeIds: normalizeSubscriptionPolicyNodeIds(saved?.nodeIds)
+  };
+}
+
+function formatLteInfoLine(rows, label) {
+  let used = 0, total = 0, remaining = 0;
+  for (const row of rows) {
+    const limit = toTotalGbBytes(row.traffic_gb);
+    if (!limit) continue;
+    const consumed = Math.max(clampByteNumber(row.used_bytes),
+      clampByteNumber(row.upload_bytes) + clampByteNumber(row.download_bytes));
+    used += consumed;
+    total += limit;
+    remaining += Math.max(0, limit - consumed);
+  }
+  if (!total) return '';
+  const locale = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
+  const gb = bytes => locale.format(bytes / 1024 ** 3);
+  return `📱 ${label} · ${gb(used)} / ${gb(total)} ГБ · осталось ${gb(remaining)} ГБ`;
+}
+
+function getClientLteInfoLine(clientRow) {
+  if (!clientRow?.id || Number(clientRow.enabled) !== 1 || isClientExpired(clientRow)) return '';
+  const { label, nodeIds } = getLteInfoSettings();
+  if (!nodeIds.length) return '';
+  // Read the mapping even when its quota is exhausted and its link is omitted.
+  // Subscription refresh updates these node-scoped counters before rendering.
+  const selected = new Set(nodeIds);
+  const rows = db.prepare(`
+    SELECT cn.node_id, cn.traffic_gb, cn.used_bytes, cn.upload_bytes, cn.download_bytes
+      FROM client_nodes cn JOIN nodes n ON n.id = cn.node_id
+     WHERE cn.client_id = ? AND cn.enabled = 1 AND n.enabled = 1
+       AND cn.subscription_policy_only = 0 AND cn.traffic_gb > 0
+  `).all(clientRow.id);
+  return formatLteInfoLine(rows.filter(row => selected.has(row.node_id)), label);
+}
+
 function buildHappInfoText(clientRow, subscriptionUserInfo = '') {
-  if (clientRow?.__migrationNotice) return safeHappText(clientRow.__migrationNotice, 200);
+  if (clientRow?.__migrationNotice) {
+    const lteLine = clientRow.__showLteInfoOnMigration && isHappInfoBlockEnabled()
+      && getHappInfoTemplate().includes('{lte_traffic}') ? getClientLteInfoLine(clientRow) : '';
+    return safeHappText([clientRow.__migrationNotice, lteLine].filter(Boolean).join('\n'), 200);
+  }
   if (!isHappInfoBlockEnabled()) return '';
   const template = getHappInfoTemplate();
   if (!template) return '';
@@ -3791,6 +3838,7 @@ function buildHappInfoText(clientRow, subscriptionUserInfo = '') {
     // operators expected a device counter. Keep existing templates working.
     ip_usage: getClientDeviceUsageText(clientRow),
     traffic_usage: formatClientTrafficUsageFromUserInfo(subscriptionUserInfo),
+    lte_traffic: template.includes('{lte_traffic}') ? getClientLteInfoLine(clientRow) : '',
     days_left: getDaysLeftText(expiryMs),
     expiry_date: expiryMs > 0 ? new Date(expiryMs).toLocaleDateString('ru-RU', { timeZone: 'Europe/Moscow' }) : '∞',
     support_note: getEffectiveSubscriptionSupportNote(clientRow)
@@ -10283,11 +10331,18 @@ async function getSubscriptionNodeInfo(row, clientRow, cachedInbound = null) {
 
   const totalBytes = getClientNodeLimitBytes(clientRow, row, remoteInfo.totalBytes);
   const expiryTimeMs = getClientNodeExpiryMs(clientRow, remoteInfo.expiryTimeMs);
-  const uploadBytes = clampByteNumber(remoteInfo.uploadBytes);
-  const downloadBytes = clampByteNumber(remoteInfo.downloadBytes);
-  const usedBytes = clampByteNumber(uploadBytes + downloadBytes);
+  const hasFreshTraffic = Boolean(liveTrafficInfo) || (source === 'live'
+    && Boolean(findClientStat(inbound, row?.remote_uuid || clientRow?.uuid, row?.remote_email || clientRow?.login)));
+  // A cached inbound can have no counters at all. Preserve saved usage when
+  // polling is paused or the remote statistics request fails.
+  const stored = !hasFreshTraffic && row?.client_node_id
+    ? db.prepare('SELECT upload_bytes, download_bytes, used_bytes FROM client_nodes WHERE id = ?').get(row.client_node_id)
+    : null;
+  const uploadBytes = clampByteNumber(stored ? stored.upload_bytes : remoteInfo.uploadBytes);
+  const downloadBytes = clampByteNumber(stored ? stored.download_bytes : remoteInfo.downloadBytes);
+  const usedBytes = Math.max(clampByteNumber(uploadBytes + downloadBytes), clampByteNumber(stored?.used_bytes));
 
-  if (row?.client_node_id) {
+  if (row?.client_node_id && hasFreshTraffic) {
     updateClientNodeUsage(row.client_node_id, { uploadBytes, downloadBytes, usedBytes });
   }
 
@@ -15066,6 +15121,7 @@ app.get('/settings', requireAuth, async (req, res) => {
     subscriptionShowEmptyLimits: shouldShowEmptySubscriptionLimits(),
     subscriptionHappInfoEnabled: isHappInfoBlockEnabled(),
     subscriptionHappInfoTemplate: getHappInfoTemplate(),
+    subscriptionLteInfo: getLteInfoSettings(),
     subscriptionHappInfoColor: getHappInfoColor(),
     subscriptionHappInfoButtonText: getHappInfoButtonText(),
     subscriptionHappInfoButtonLink: getHappInfoButtonLink(),
@@ -15316,6 +15372,7 @@ app.post('/settings/happ-control', requireAuth, (req, res) => {
       supportUrl: getSetting('subscription_support_url', ''),
       happInfoEnabled: getSetting('subscription_happ_info_enabled', '1'),
       happInfoTemplate: getSetting('subscription_happ_info_template', ''),
+      lteInfo: getSetting('subscription_lte_info', ''),
       happInfoColor: getSetting('subscription_happ_info_color', 'blue'),
       happInfoButtonText: getSetting('subscription_happ_info_button_text', 'Поддержка'),
       happInfoButtonLink: getSetting('subscription_happ_info_button_link', ''),
@@ -15352,6 +15409,11 @@ app.post('/settings/happ-control', requireAuth, (req, res) => {
     setSetting('subscription_support_note', String(req.body.subscription_support_note || '').trim());
     setSetting('subscription_support_url', String(req.body.subscription_support_url || '').trim());
 
+    if (Object.hasOwn(req.body, 'subscription_lte_info_label')) {
+      const label = sanitizeSubscriptionDeviceText(req.body.subscription_lte_info_label, 24) || 'LTE';
+      const nodeIds = sanitizeSubscriptionPolicyNodeIdsFromBody(req.body.subscription_lte_info_node_ids);
+      setSetting('subscription_lte_info', JSON.stringify({ label, nodeIds }));
+    }
     setSetting('subscription_happ_info_enabled', req.body.subscription_happ_info_enabled === '1' ? '1' : '0');
     setSetting('subscription_happ_info_template', String(req.body.subscription_happ_info_template || '').trim());
     setSetting('subscription_happ_info_color', ['blue', 'green', 'red'].includes(String(req.body.subscription_happ_info_color || 'blue')) ? String(req.body.subscription_happ_info_color || 'blue') : 'blue');
@@ -15428,6 +15490,7 @@ app.post('/settings/happ-control', requireAuth, (req, res) => {
       supportUrl: getSetting('subscription_support_url', ''),
       happInfoEnabled: getSetting('subscription_happ_info_enabled', '1'),
       happInfoTemplate: getSetting('subscription_happ_info_template', ''),
+      lteInfo: getSetting('subscription_lte_info', ''),
       happInfoColor: getSetting('subscription_happ_info_color', 'blue'),
       happInfoButtonText: getSetting('subscription_happ_info_button_text', 'Поддержка'),
       happInfoButtonLink: getSetting('subscription_happ_info_button_link', ''),

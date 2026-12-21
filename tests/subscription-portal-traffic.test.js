@@ -388,6 +388,57 @@ test('subscription sums unlimited-node traffic once and exposes a branded browse
   assert.ok(mock.requestedPaths.includes('GET /panel/api/inbounds/getClientTraffics/portal-user'));
 });
 
+test('subscription info reports only selected LTE allowances and reflects a refresh', { timeout: 60000 }, async t => {
+  const dataDir = fs.mkdtempSync(path.join(projectRoot, '.tmp-lte-info-'));
+  const mock = await startMock3xui({ uploadBytes: 2 * gib, downloadBytes: 3 * gib });
+  let app;
+  t.after(async () => {
+    await stopApp(app);
+    await new Promise(resolve => mock.server.close(resolve));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  app = await startApp(dataDir);
+  const db = new Database(path.join(dataDir, 'app.db'));
+  try {
+    const uuid = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    const clientId = db.prepare(`
+      INSERT INTO clients (login,display_name,uuid,sub_slug,traffic_gb,limit_ip,expiry_time,enabled)
+      VALUES (?,?,?,?,0,2,?,1)
+    `).run('portal-user', 'LTE Client', uuid, 'lte-info', Date.now() + 86400000).lastInsertRowid;
+    const add = (name, trafficGb) => addSubscriptionNode(db, {
+      mockPort: mock.port, name, countryCode: 'FI', countryName: name, clientId, uuid, trafficGb
+    });
+    const lte = [add('LTE #1', 30), add('LTE #2', 30), add('LTE #3', 30)];
+    const unlimited = add('Primary', 0);
+    const set = db.prepare(`
+      INSERT INTO app_settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value
+    `);
+    set.run('subscription_lte_info', JSON.stringify({ label: 'LTE', nodeIds: [...lte, unlimited] }));
+    set.run('subscription_happ_info_enabled', '1');
+    set.run('subscription_happ_info_announce_fallback_enabled', '1');
+    set.run('subscription_happ_info_template', '{lte_traffic}');
+
+    const getInfo = async () => {
+      const response = await fetch(`http://127.0.0.1:${app.port}/json/lte-info?download=1`);
+      assert.equal(response.status, 200);
+      assert.equal(parseUserInfo(response.headers.get('subscription-userinfo')).total, undefined);
+      const announce = response.headers.get('announce');
+      assert.ok(announce?.startsWith('base64:'));
+      return Buffer.from(announce.slice(7), 'base64').toString('utf8');
+    };
+    assert.equal(await getInfo(), '📱 LTE · 15 / 90 ГБ · осталось 75 ГБ');
+
+    // With live polling disabled the next refresh still reflects saved counters.
+    set.run('subscription_live_usage', '0');
+    db.prepare('UPDATE client_nodes SET used_bytes=?,upload_bytes=0,download_bytes=? WHERE client_id=? AND node_id=?')
+      .run(6 * gib, 6 * gib, clientId, lte[0]);
+    assert.equal(await getInfo(), '📱 LTE · 16 / 90 ГБ · осталось 74 ГБ');
+  } finally {
+    db.close();
+  }
+});
+
 test('per-node quota never includes traffic spent on another node', { timeout: 60000 }, async t => {
   const dataDir = fs.mkdtempSync(path.join(projectRoot, '.tmp-subscription-node-quota-'));
   const primary = await startMock3xui({ uploadBytes: 8 * gib, downloadBytes: 10 * gib });

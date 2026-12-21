@@ -89,7 +89,23 @@ test('info-template help lists exactly the variables supported by the renderer',
   const start=settings.indexOf('<details class="happ-template-tokens">');
   const list=settings.slice(start,settings.indexOf('</details>',start));
   const listed=[...list.matchAll(/\['([a-z_]+)'/g)].map(m=>m[1]).sort();
-  assert.equal(supported.length,11); assert.deepEqual(listed,supported);
+  assert.equal(supported.length,12); assert.deepEqual(listed,supported);
   const ctx=vm.createContext({}); vm.runInContext(extract('renderTemplate'),ctx);
   assert.equal(ctx.renderTemplate('{login} {unknown}',{login:'demo'}),'demo {unknown}');
+});
+
+test('LTE line adds node quotas, keeps separate balances and skips unlimited mappings', () => {
+  const gib = 1024 ** 3;
+  const ctx = vm.createContext({ clampByteNumber: n => Math.max(0, Number(n) || 0) });
+  vm.runInContext([extract('toTotalGbBytes'), extract('formatLteInfoLine')].join('\n'), ctx);
+  const rows = [
+    { traffic_gb: 30, used_bytes: 5 * gib },
+    { traffic_gb: 30, download_bytes: gib },
+    { traffic_gb: 30, used_bytes: 2 * gib },
+    { traffic_gb: 0, used_bytes: 120 * gib }
+  ];
+  assert.equal(ctx.formatLteInfoLine(rows, 'LTE'), '📱 LTE · 8 / 90 ГБ · осталось 82 ГБ');
+  rows[0].used_bytes = 32 * gib;
+  assert.equal(ctx.formatLteInfoLine(rows, 'Резерв'), '📱 Резерв · 35 / 90 ГБ · осталось 57 ГБ');
+  assert.equal(ctx.formatLteInfoLine(rows.slice(-1), 'LTE'), '');
 });

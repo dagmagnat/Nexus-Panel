@@ -273,13 +273,13 @@
               <span><strong>Дублировать в announce</strong><small>Больше совместимости между версиями Happ.</small></span>
             </label>
 
-            <div class="field happ-help-source" data-help-title="Шаблон инфо-блока" data-help-text="Можно использовать {login}, {display_name}, {device_usage}, {device_count}, {device_limit}, {limit_ip}, {traffic_usage}, {days_left}, {expiry_date}, {support_note}. Старый {ip_usage} сохранён как синоним {device_usage}.">
+            <div class="field happ-help-source" data-help-title="Шаблон инфо-блока" data-help-text="Можно использовать {login}, {display_name}, {device_usage}, {device_count}, {device_limit}, {limit_ip}, {traffic_usage}, {lte_traffic}, {days_left}, {expiry_date}, {support_note}. Старый {ip_usage} сохранён как синоним {device_usage}.">
               <label>Шаблон инфо-блока</label>
               <textarea name="subscription_happ_info_template" rows="4" placeholder="👤 Логин: {login}&#10;📱 Устройства: {device_usage}&#10;📊 Трафик: {traffic_usage}&#10;{support_note}"><%= subscriptionHappInfoTemplate || '' %></textarea>
               <details class="happ-template-tokens">
                 <summary>Доступные подстановки — нажмите, чтобы вставить</summary>
                 <p class="muted">Это переменные шаблона, не команды. Подставляются данные клиента. Инфо-блок ограничен 200 символами после подстановки.</p>
-                <% [['login','Логин'],['display_name','Имя клиента'],['device_usage','Устройства: использовано / лимит'],['device_count','Количество устройств'],['device_limit','Лимит устройств'],['ip_usage','Синоним device_usage, не число IP'],['limit_ip','Лимит IP'],['traffic_usage','Использованный трафик / лимит'],['days_left','Осталось дней'],['expiry_date','Дата окончания'],['support_note','Текст поддержки']].forEach(([key,label]) => { %>
+                <% [['login','Логин'],['display_name','Имя клиента'],['device_usage','Устройства: использовано / лимит'],['device_count','Количество устройств'],['device_limit','Лимит устройств'],['ip_usage','Синоним device_usage, не число IP'],['limit_ip','Лимит IP'],['traffic_usage','Использованный трафик / лимит'],['lte_traffic','LTE: расход, общий лимит и остаток'],['days_left','Осталось дней'],['expiry_date','Дата окончания'],['support_note','Текст поддержки']].forEach(([key,label]) => { %>
                   <button type="button" class="btn-secondary" data-happ-info-token="{<%= key %>}" style="margin:4px"><code>{<%= key %>}</code> — <%= label %></button>
                 <% }) %>
               </details>
@@ -291,6 +291,21 @@
               }));
               </script>
             </div>
+
+            <details class="field span-2 subscription-policy-field">
+              <summary>Трафик LTE в инфоблоке</summary>
+              <label for="subscription-lte-info-label">Название строки</label>
+              <input id="subscription-lte-info-label" name="subscription_lte_info_label" maxlength="24" value="<%= subscriptionLteInfo.label %>" />
+              <p class="hint">Добавьте <code>{lte_traffic}</code> отдельной строкой в шаблон. Суммируются лимиты и расход выбранных узлов, назначенных клиенту. Узлы без лимита пропускаются.</p>
+              <div class="subscription-policy-node-picker">
+                <% subscriptionPolicyNodes.forEach(node => { %>
+                  <label class="subscription-policy-node-option">
+                    <input type="checkbox" name="subscription_lte_info_node_ids" value="<%= node.id %>" <%= subscriptionLteInfo.nodeIds.includes(Number(node.id)) ? 'checked' : '' %> />
+                    <span><strong><%= nodeFlagText(node) || '' %> <%= node.name %></strong><% if (node.label_suffix) { %><small><%= node.label_suffix %></small><% } %></span>
+                  </label>
+                <% }) %>
+              </div>
+            </details>
 
             <div class="field half happ-help-source" data-help-title="Цвет инфо-блока" data-help-text="Цвет карточки sub-info в Happ, если версия приложения поддерживает расширенный инфо-блок.">
               <label>Цвет инфо-блока</label>
