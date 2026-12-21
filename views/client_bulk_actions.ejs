@@ -20,6 +20,9 @@
           <select name="bulk_action">
             <option value="visibility">Видимость узла</option>
             <option value="edit">Изменить данные и лимиты</option>
+            <% if (typeof lteQuotaSettings !== 'undefined' && lteQuotaSettings.nodeIds.length) { %>
+              <option value="lte-quota">Распределить лимит LTE</option>
+            <% } %>
             <option value="disable">Отключить доступ</option>
             <option value="reset">Сбросить трафик</option>
             <option value="remove">Убрать из узлов</option>
@@ -42,6 +45,13 @@
           <label>Видимость<select name="node_visibility" required><option value="hide">Скрыть</option><option value="show">Показать</option><option value="inherit">Как в настройках узла</option></select></label>
         </div>
         <p class="hint">Меняет отдельный пункт подписки только у клиентов, которым назначен узел. Доступ, лимиты и участие в автовыборе сохраняются.</p>
+      </fieldset>
+      <fieldset data-bulk-modes="lte-quota" hidden>
+        <legend>Общий лимит LTE для каждого клиента</legend>
+        <label>Объём на клиента, ГБ
+          <input type="number" name="lte_total_traffic_gb" min="0" step="0.01" value="50" required>
+        </label>
+        <p class="hint">Панель делит объём поровну между уже назначенными активными LTE-узлами каждого клиента. Например, 50 ГБ на два узла — по 25 ГБ. Клиенты без LTE пропускаются. Расход сохраняется. 0 — безлимит.</p>
       </fieldset>
       <fieldset data-bulk-modes="edit">
         <legend>Подписка клиента</legend>

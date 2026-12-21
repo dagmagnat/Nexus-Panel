@@ -442,6 +442,31 @@ for (const kind of ['3xui-modern', '3xui-legacy', 'remna-3.3', 'remna-3.4']) {
       const created = db.prepare("SELECT id,traffic_gb FROM clients WHERE login='delta-test'").get();
       assert.equal(created.traffic_gb, 0);
       assert.deepEqual(readQuotas(created.id), [50]);
+
+      assert.match(quotaPage.text, /value="lte-quota">Распределить лимит LTE/);
+      const tiny = await request('/clients/bulk-change', {
+        bulk_action: 'lte-quota', bulk_scope: 'all', lte_total_traffic_gb: '0.01'
+      });
+      assert.match(tiny.location, /error=/);
+      assert.deepEqual(readQuotas(2), [16.67, 16.67, 7, 16.66]);
+
+      const picked = await request('/clients/bulk-change', {
+        bulk_action: 'lte-quota', bulk_scope: 'selected', client_ids: '2', lte_total_traffic_gb: '60'
+      });
+      assert.equal(picked.status, 200);
+      assert.deepEqual(readQuotas(2), [20, 20, 7, 20]);
+      assert.deepEqual(readQuotas(created.id), [50]);
+
+      const all = await request('/clients/bulk-change', {
+        bulk_action: 'lte-quota', bulk_scope: 'all', lte_total_traffic_gb: '75'
+      });
+      assert.equal(all.status, 200);
+      assert.deepEqual(readQuotas(2), [25, 25, 7, 25]);
+      assert.deepEqual(readQuotas(created.id), [75]);
+      assert.deepEqual(readQuotas(3), [75]);
+      assert.deepEqual(readQuotas(25), []);
+      assert.equal(db.prepare('SELECT traffic_gb FROM clients WHERE id=2').get().traffic_gb, 0);
+      assert.equal(db.prepare('SELECT enabled FROM client_nodes WHERE client_id=1 AND node_id=2').get().enabled, 0);
     }
     const beforeDeleteReads=reads.length, beforeDeleteWrites=writes.length;
     const clientsBeforeDelete=db.prepare('SELECT id,uuid,sub_slug FROM clients ORDER BY id').all();

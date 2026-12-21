@@ -15,6 +15,7 @@
     const routes = {
       visibility: ['/clients/bulk-change', 'Изменить видимость'],
       edit: ['/clients/bulk-change', 'Применить'],
+      'lte-quota': ['/clients/bulk-change', 'Распределить лимит LTE'],
       disable: ['/clients/bulk-change', 'Отключить'],
       reset: ['/clients/traffic/reset-selected', 'Сбросить трафик'],
       remove: ['/clients/bulk-remove-node', 'Убрать из узлов'],
@@ -76,7 +77,7 @@
         input.dataset.selectedId = '1';
         form.append(input);
       }
-      if (fields.bulk_action.value === 'disable' || fields.bulk_action.value === 'reset') {
+      if (['disable', 'reset', 'lte-quota'].includes(fields.bulk_action.value)) {
         if (!window.confirm(submit.textContent + '? ' + document.getElementById('bulkScopeHint').textContent)) event.preventDefault();
       }
     });

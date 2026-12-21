@@ -17508,6 +17508,72 @@ app.post('/clients/apply-to-node', requireAuth, async (req, res) => {
 });
 
 
+function planBulkLteLimits(clients, raw) {
+  if (raw === undefined || (typeof raw === 'string' && !raw.trim())) throw Error('Укажите общий лимит LTE в ГБ.');
+  const configured = new Set(getLteInfoSettings().nodeIds);
+  const graceNodes = new Set(getSubscriptionExpiredGraceNodeIds());
+  const nodes = new Map(db.prepare('SELECT * FROM nodes WHERE enabled = 1').all()
+    .filter(node => configured.has(node.id) && !graceNodes.has(node.id)).map(node => [node.id, node]));
+  if (!nodes.size) throw Error('Выберите узлы LTE в настройках подписок.');
+  const byClient = db.prepare(`SELECT * FROM client_nodes
+    WHERE client_id = ? AND enabled = 1 AND COALESCE(subscription_policy_only, 0) = 0`);
+  const plans = [];
+  for (const client of clients) {
+    const mappings = byClient.all(client.id).filter(map => nodes.has(map.node_id));
+    if (!mappings.length) continue;
+    const limits = splitClientLteTraffic(raw, mappings.map(map => map.node_id));
+    plans.push({ client, mappings: mappings.map(map => ({ map, node: nodes.get(map.node_id), limit: limits.get(map.node_id) })) });
+  }
+  if (!plans.length) throw Error('У выбранных клиентов нет назначенных активных LTE-узлов.');
+  return plans;
+}
+
+async function applyBulkLteLimits(plans, operation) {
+  const update = db.prepare('UPDATE client_nodes SET traffic_gb = ? WHERE id = ? AND enabled = 1 AND COALESCE(subscription_policy_only, 0) = 0');
+  const getMapping = db.prepare('SELECT * FROM client_nodes WHERE id = ?');
+  const getNode = db.prepare('SELECT * FROM nodes WHERE id = ? AND enabled = 1');
+  const getClient = db.prepare('SELECT * FROM clients WHERE id = ?');
+  const usageState = db.prepare('SELECT error FROM node_usage_state WHERE client_id = ? AND node_id = ?');
+  let completed = 0, applied = 0, changed = 0, usageWarnings = 0;
+  const errors = [];
+  for (const plan of plans) {
+    if (operation.isCancelled()) break;
+    operation.setProgress(completed, plans.length, plan.client.login);
+    let ok = true;
+    const client = getClient.get(plan.client.id);
+    // Finish the current client's allocation before accepting cancellation.
+    for (const assignment of plan.mappings) {
+      const { limit } = assignment;
+      const map = getMapping.get(assignment.map.id);
+      const node = getNode.get(assignment.node.id);
+      try {
+        if (!client || !node || !map?.enabled || map.subscription_policy_only) {
+          throw Error('Назначение узла изменилось во время операции.');
+        }
+        if (isRemnawaveNode(node) && usageState.get(client.id, node.id)?.error) usageWarnings++;
+        if (map.traffic_gb === limit) continue;
+        if (isRemnawaveNode(node)) {
+          // Nexus owns per-node Remnawave quotas. The regular usage sync
+          // applies access with fresh counters and validates squad isolation.
+          update.run(limit, map.id);
+        } else {
+          await updateClientOnNode(node, map, client, { traffic_gb: limit });
+        }
+        changed++;
+      } catch (error) {
+        ok = false;
+        const message = `${plan.client.login} / ${getNodePublicName(assignment.node)}: ${error.message}`;
+        errors.push(message);
+        console.error('Ошибка массового лимита LTE:', message);
+      }
+    }
+    completed++;
+    if (ok) applied++;
+    operation.setProgress(completed, plans.length, plan.client.login);
+  }
+  return { applied, changed, usageWarnings, errors, cancelled: operation.isCancelled() };
+}
+
 app.post('/clients/bulk-change', requireAuth, async (req, res) => {
   try {
     const { resolveBulkClientIds, resolveBulkNodes } = require('./lib_bulk_scope');
@@ -17516,6 +17582,15 @@ app.post('/clients/bulk-change', requireAuth, async (req, res) => {
     const clients = resolveBulkClientIds(db, body).map(id => getClient.get(id)).filter(Boolean);
     if (!clients.length) throw Error('В этой области нет клиентов.');
     const mode = String(body.bulk_action || '');
+    if (mode === 'lte-quota') {
+      const plans = planBulkLteLimits(clients, body.lte_total_traffic_gb);
+      const skipped = clients.length - plans.length;
+      return await finishLongPost(req, res, '/clients',
+        operation => applyBulkLteLimits(plans, operation),
+        result => `Лимит LTE назначен: ${result.applied} из ${plans.length} клиентов. Изменено квот: ${result.changed}. Без LTE: ${skipped}. Ошибок применения: ${result.errors.length}.`
+          + (result.usageWarnings ? ` Назначений с предупреждениями учёта: ${result.usageWarnings}.` : ''),
+        { label: 'Распределение лимита LTE' });
+    }
     if (mode === 'support') {
       const nodes = body.support_node_id ? [Number(body.support_node_id)] : getSubscriptionExpiredGraceNodeIds();
       const count = assignSupportDays(clients.map(client => client.id), nodes, String(body.support_mode || ''), body.support_days);
