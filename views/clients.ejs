@@ -788,6 +788,14 @@
           <input name="traffic_gb" type="number" min="0" step="any" value="<%= typeof clientDefaults !== 'undefined' ? clientDefaults.client_default_traffic_gb : 0 %>" />
           <small class="hint">0 = без лимита.</small>
         </div>
+        <% if (typeof lteQuotaSettings !== 'undefined' && lteQuotaSettings.nodeIds.length) { %>
+          <div class="field half">
+            <label>Общий лимит <%= lteQuotaSettings.label %>, ГБ
+              <input name="lte_total_traffic_gb" type="number" min="0" step="0.01" placeholder="Например, 50" />
+            </label>
+            <small class="hint">Распределяется поровну между выбранными LTE-узлами с точностью до 0,01 ГБ и заменяет их отдельные лимиты. Пустое поле сохраняет ручные значения. 0 — безлимит для выбранных LTE-узлов.</small>
+          </div>
+        <% } %>
         <div class="field half">
           <label>Лимит IP</label>
           <input name="limit_ip" type="number" min="0" value="<%= typeof clientDefaults !== 'undefined' ? clientDefaults.client_default_limit_ip : 0 %>" required />
@@ -1117,6 +1125,14 @@
             <label class="switch-row compact"><input type="checkbox" name="start_on_activation" value="1" <%= Number(client.start_on_activation) === 1 ? 'checked' : '' %>><span><strong>Начать после активации</strong><small>Первое добавление подписки в приложение с HWID запускает срок. Повторные обновления не продлевают его.</small></span></label>
             <small class="hint"><% if (Number(client.activation_started_at) > 0) { %>Активирован: <%= expiryDateTime(client.activation_started_at) %>. Повторный запуск исключён.<% } else { %>До привязки устройства срок ожидает. Снятие галочки запускает ожидающий период сразу.<% } %></small>
           </div>
+          <% if (typeof lteQuotaSettings !== 'undefined' && lteQuotaSettings.nodeIds.length) { %>
+            <div class="field half">
+              <label>Общий лимит <%= lteQuotaSettings.label %>, ГБ
+                <input name="lte_total_traffic_gb" type="number" min="0" step="0.01" placeholder="Например, 50" />
+              </label>
+              <small class="hint">Распределяется поровну между выбранными LTE-узлами с точностью до 0,01 ГБ и заменяет их отдельные лимиты. Пустое поле сохраняет ручные значения. 0 — безлимит для выбранных LTE-узлов.</small>
+            </div>
+          <% } %>
           <div class="field half">
             <label>Общий лимит трафика, ГБ</label>
             <input name="traffic_gb" type="number" min="0" step="1" value="<%= client.traffic_gb || 0 %>" />

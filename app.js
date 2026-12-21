@@ -11740,6 +11740,25 @@ function clientNodeTrafficGbFromForm(raw, globalLimit, map = null) {
   return Number(value);
 }
 
+function splitClientLteTraffic(raw, nodeIds) {
+  if (raw === undefined || (typeof raw === 'string' && !raw.trim())) return new Map();
+  const total = clientNodeTrafficGbFromForm(raw, 0);
+  const hundredths = Math.round(total * 100);
+  if (total !== hundredths / 100) throw new Error('Для общего лимита LTE укажите до двух знаков после запятой.');
+  const configured = new Set(getLteInfoSettings().nodeIds);
+  const graceNodes = new Set(getSubscriptionExpiredGraceNodeIds());
+  const ids = [...new Set(nodeIds)].filter(id => configured.has(id) && !graceNodes.has(id)).sort((a, b) => a - b);
+  if (!ids.length) throw new Error('Выберите хотя бы один LTE-узел клиента, чтобы распределить общий лимит.');
+  if (hundredths > 0 && hundredths < ids.length) {
+    throw new Error('Минимальный лимит — 0,01 ГБ на каждый выбранный LTE-узел.');
+  }
+  // Divide whole hundredths to preserve the entered total and keep editable
+  // values short. Stable node order decides which nodes receive the remainder.
+  const share = Math.floor(hundredths / ids.length);
+  const remainder = hundredths % ids.length;
+  return new Map(ids.map((id, index) => [id, (share + Number(index < remainder)) / 100]));
+}
+
 function validateClientQuotaForm(body) {
   for (const [key, value] of Object.entries(body)) {
     if (key === 'traffic_gb' || /^node_traffic_gb_\d+$/.test(key)) clientNodeTrafficGbFromForm(value, 0);
@@ -17155,6 +17174,7 @@ app.get('/clients', requireAuth, async (req, res) => {
   // Rendering a page must not snapshot counters for the whole installation.
   // Background collection/traffic routes already maintain the history.
   render(res, 'clients', {
+    lteQuotaSettings: getLteInfoSettings(),
     nodeVisibilityHiddenIds: clientNodeVisibility.defaults(),
     clients,
     nodes,
@@ -17248,6 +17268,14 @@ app.post('/clients', requireAuth, async (req, res) => {
     if (!Array.isArray(nodeIds)) nodeIds = [nodeIds];
     nodeIds = uniqueList(nodeIds.map(v => Number(v)).filter(v => Number.isInteger(v) && v > 0));
     if (!nodeIds.length) throw new Error('Нужно выбрать хотя бы один узел');
+    const findSelectedNode = db.prepare('SELECT * FROM nodes WHERE id = ?');
+    const selectedNodes = nodeIds.map(id => {
+      const node = findSelectedNode.get(id);
+      if (!node) throw new Error(`Узел ${id} не найден`);
+      return node;
+    });
+    const lteLimits = splitClientLteTraffic(req.body.lte_total_traffic_gb,
+      selectedNodes.filter(node => node.enabled === 1).map(node => node.id));
     const routerProfile = req.body.router_profile === '1';
     if (routerProfile) {
       const findNode = db.prepare('SELECT * FROM nodes WHERE id = ? AND enabled = 1');
@@ -17316,14 +17344,9 @@ app.post('/clients', requireAuth, async (req, res) => {
 
     const createdClient = db.prepare('SELECT * FROM clients WHERE id = ?').get(clientId);
 
-    for (const nodeIdRaw of nodeIds) {
-      const nodeId = Number(nodeIdRaw);
-      const node = db.prepare('SELECT * FROM nodes WHERE id = ?').get(nodeId);
-
-      if (!node) throw new Error(`Узел ${nodeId} не найден`);
-
+    for (const node of selectedNodes) {
       const nodeTrafficRaw = req.body[`node_traffic_gb_${node.id}`];
-      const nodeTrafficGb = clientNodeTrafficGbFromForm(nodeTrafficRaw, cleanTrafficGb);
+      const nodeTrafficGb = lteLimits.get(node.id) ?? clientNodeTrafficGbFromForm(nodeTrafficRaw, cleanTrafficGb);
 
       await ensureAggregatorClientOnNode(node, createdClient, {
         uuid,
@@ -18159,6 +18182,13 @@ app.post('/clients/:id/edit', requireAuth, async (req, res) => {
     const comment = String(req.body.comment || "").trim();
     const groupId = normalizeClientGroupId(req.body.group_id);
     const expiryTime = term.expiry;
+    const nodesForEdit = db.prepare(`SELECT * FROM nodes WHERE enabled = 1 ORDER BY ${nodeOrderSql()}`).all().filter(isClientManagedNode);
+    const policyOnly = new Set(db.prepare(
+      'SELECT node_id FROM client_nodes WHERE client_id = ? AND subscription_policy_only = 1'
+    ).all(clientId).map(row => row.node_id));
+    const lteLimits = splitClientLteTraffic(req.body.lte_total_traffic_gb, nodesForEdit
+      .filter(node => req.body[`node_enabled_${node.id}`] === '1' && !policyOnly.has(node.id))
+      .map(node => node.id));
 
     const h1BaseChangedFields = [];
     if (!sameText(login, client.login)) h1BaseChangedFields.push('email');
@@ -18182,14 +18212,13 @@ app.post('/clients/:id/edit', requireAuth, async (req, res) => {
 
     const updatedClient = db.prepare('SELECT * FROM clients WHERE id = ?').get(clientId);
     const visibilityChanged = clientNodeVisibility.save(clientId, postedNodeVisibility);
-    const nodesForEdit = db.prepare(`SELECT * FROM nodes WHERE enabled = 1 ORDER BY ${nodeOrderSql()}`).all().filter(isClientManagedNode);
     const nodeErrors = [];
 
     for (const node of nodesForEdit) {
       const raw = req.body[`node_traffic_gb_${node.id}`];
       const nodeEnabled = req.body[`node_enabled_${node.id}`] === '1';
       const map = db.prepare('SELECT * FROM client_nodes WHERE client_id = ? AND node_id = ?').get(clientId, node.id);
-      const nodeTrafficGb = clientNodeTrafficGbFromForm(raw, trafficGb, map);
+      const nodeTrafficGb = lteLimits.get(node.id) ?? clientNodeTrafficGbFromForm(raw, trafficGb, map);
 
       try {
         if (map) {

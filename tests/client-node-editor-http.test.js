@@ -413,6 +413,36 @@ for (const kind of ['3xui-modern', '3xui-legacy', 'remna-3.3', 'remna-3.4']) {
         assert.equal(db.prepare('SELECT id FROM nodes WHERE id=4').get(),undefined);
       } finally { await browser.close(); }
     }
+    if (kind === 'remna-3.4') {
+      db.prepare("INSERT INTO app_settings(key,value) VALUES ('subscription_lte_info',?)").run(
+        JSON.stringify({ label: 'LTE', nodeIds: [1, 2, 5] })
+      );
+      const quotaPage = await request('/clients?q=beta');
+      assert.match(quotaPage.text, /name="lte_total_traffic_gb"/);
+
+      const split = await edit(2, { lte_total_traffic_gb: '50', node_enabled_1: '1',
+        node_enabled_2: '1', node_enabled_5: '1', node_enabled_4: '1', node_traffic_gb_4: '7' });
+      assert.ok(!split.location.includes('error='), split.location + log);
+      const readQuotas = clientId => db.prepare(
+        'SELECT traffic_gb FROM client_nodes WHERE client_id=? ORDER BY node_id'
+      ).pluck().all(clientId);
+      assert.deepEqual(readQuotas(2), [16.67, 16.67, 7, 16.66]);
+      assert.equal(db.prepare('SELECT traffic_gb FROM clients WHERE id=2').get().traffic_gb, 0);
+      assert.equal(remote.get('beta').trafficLimitBytes, 0);
+
+      const invalid = await edit(2, { lte_total_traffic_gb: '0.01', node_enabled_1: '1',
+        node_enabled_2: '1', node_enabled_5: '1' });
+      assert.ok(invalid.location.includes('error='));
+      assert.deepEqual(readQuotas(2), [16.67, 16.67, 7, 16.66]);
+
+      const create = await request('/clients', {
+        login: 'delta-test', node_ids: '5', lte_total_traffic_gb: '50', traffic_gb: '0', duration_days: '0'
+      });
+      assert.ok(!create.location.includes('error='), create.location + log);
+      const created = db.prepare("SELECT id,traffic_gb FROM clients WHERE login='delta-test'").get();
+      assert.equal(created.traffic_gb, 0);
+      assert.deepEqual(readQuotas(created.id), [50]);
+    }
     const beforeDeleteReads=reads.length, beforeDeleteWrites=writes.length;
     const clientsBeforeDelete=db.prepare('SELECT id,uuid,sub_slug FROM clients ORDER BY id').all();
     const nodesBeforeDelete=db.prepare('SELECT id FROM nodes WHERE id!=5 ORDER BY id').all();
