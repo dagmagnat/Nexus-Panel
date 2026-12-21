@@ -31,7 +31,7 @@ const { initClientDirectory, queryClientDirectory } = require('./lib_client_dire
 const { deviceRefreshPolicy, applyDeviceRefreshPolicy } = require('./lib_device_refresh');
 const { createAsyncReadCache, cooperativeMap, yieldToRequests } = require('./lib_performance');
 const { supportAccess, supportReasonText, parseSupportDays, initSupportSchema } = require('./lib_expired_support');
-const { RULE_DNS_GROUPS, personalDnsSettings, personalDnsGroups, dnsEditorSelection, directDnsSettings, parseDirectDnsServers, applyJsonRoutingDns, prepareJsonDns, prepareIncyAutoSelectDns } = require('./lib_json_routing_dns');
+const { RULE_DNS_GROUPS, personalDnsSettings, personalDnsGroups, dnsEditorSelection, directDnsSettings, parseDirectDnsServers, applyJsonRoutingDns, applyAlwaysDirect, prepareJsonDns, prepareIncyAutoSelectDns } = require('./lib_json_routing_dns');
 const panelDns = require('./lib_panel_dns');
 const { parseRoutingGroups, assignmentsFromGroups, policyForGroup } = require('./lib_routing_groups');
 const { udp443FormValue, nodeVisionFlow, applyNodeUdp443 } = require('./lib_node_udp443');
@@ -14726,6 +14726,7 @@ app.get('/routing', requireAuth, (req, res) => {
     directDnsCustomText: cfg.directDnsCustom || '',
     sniffingRouteOnly: cfg.sniffingRouteOnly === true,
     directDnsError,
+    alwaysDirect: cfg.alwaysDirect,
     routingEnabled: cfg.enabled !== false,
     routingAllNodes: cfg.allNodes !== false,
     routingExcludedNodeIds: cfg.excludedNodeIds || [],
@@ -14774,6 +14775,23 @@ app.post('/routing', requireAuth, async (req, res) => {
         ? { address: req.body.personal_dns_secondary_address, dohUrl: req.body.personal_dns_secondary_doh }
         : previousRoutingCfg.personalDns.secondary
     }) : previousRoutingCfg.personalDns;
+    const hasAlwaysDirectFields = Object.hasOwn(req.body, 'always_direct_domains');
+    let alwaysDirect = previousRoutingCfg.alwaysDirect;
+    if (hasAlwaysDirectFields) {
+      const domains = parseRoutingLines(req.body.always_direct_domains, 'domain');
+      const ips = parseRoutingLines(req.body.always_direct_ips, 'ip');
+      const errors = [...domains.errors, ...ips.errors];
+      if (errors.length) throw new Error(errors.join(' | '));
+      const dnsPresets = JSON.parse(req.body.always_direct_dns_presets || '[]');
+      if (!Array.isArray(dnsPresets)) throw new Error('Проверьте порядок DNS для списка «Всегда напрямую».');
+      alwaysDirect = {
+        domains: domains.values, ips: ips.values, dnsPresets,
+        dnsCustom: String(req.body.always_direct_dns_custom || '').trim()
+      };
+    }
+    if (alwaysDirect.domains.length) {
+      parseDirectDnsServers(alwaysDirect.dnsPresets, alwaysDirect.dnsCustom, personalDns);
+    }
     let dnsPresets;
     if (Object.hasOwn(req.body, 'dns_presets')) {
       try { dnsPresets = JSON.parse(req.body.dns_presets); } catch (_) { throw new Error('Не удалось прочитать выбранные DNS. Обновите страницу.'); }
@@ -14820,7 +14838,8 @@ app.post('/routing', requireAuth, async (req, res) => {
       modeAssignments[mode] = ids;
     }
     const routingEnabled = req.body.routing_enabled === '1';
-    if (routingEnabled && !(ruleGroups ? ruleGroups.length : requestedModes.length)) {
+    if (routingEnabled && !(ruleGroups ? ruleGroups.length : requestedModes.length)
+        && !alwaysDirect.domains.length && !alwaysDirect.ips.length) {
       throw new Error('Добавьте хотя бы одно правило и выберите для него узлы.');
     }
     const routingMode = ruleGroups ? previousRoutingCfg.mode : requestedModes[0] || 'proxy-except';
@@ -14832,6 +14851,7 @@ app.post('/routing', requireAuth, async (req, res) => {
       presets,
       customDomains: parsedDomains.values,
       customIps: parsedIps.values,
+      alwaysDirect,
       mode: routingMode,
       modeAssignments,
       ...(ruleGroups ? { ruleGroups } : {}),
@@ -19194,12 +19214,25 @@ function isLegacyRoutingDefaultConfig(parsed) {
     && !parsed.geoipUrl;
 }
 
+function readAlwaysDirectPolicy(saved) {
+  // The earlier editor stored exact hostnames in a separate setting.
+  const domains = Array.isArray(saved?.domains) ? saved.domains
+    : parsePlainLines(getSetting('routing_always_direct_domains', ''))
+      .map(host => host.startsWith('full:') ? host : 'full:' + host);
+  return {
+    domains,
+    ips: Array.isArray(saved?.ips) ? saved.ips : [],
+    dnsPresets: Array.isArray(saved?.dnsPresets) ? saved.dnsPresets : ['doh_yandex'],
+    dnsCustom: typeof saved?.dnsCustom === 'string' ? saved.dnsCustom : ''
+  };
+}
+
 function getRoutingConfig() {
   const raw = getSetting('routing_config', '');
-  if (!raw) return getDefaultRoutingConfig();
+  const fallback = { ...getDefaultRoutingConfig(), alwaysDirect: readAlwaysDirectPolicy() };
+  if (!raw) return fallback;
   try {
     const parsed = JSON.parse(raw);
-    const fallback = getDefaultRoutingConfig();
     if (isLegacyRoutingDefaultConfig(parsed)) return fallback;
     const parsedDefaultsVersion = Math.max(0, Number(parsed.defaultsVersion || 0) || 0);
     const migrateAutoEnabledHappProfile = parsedDefaultsVersion < 7;
@@ -19228,6 +19261,7 @@ function getRoutingConfig() {
       dnsPresets: Array.isArray(parsed.dnsPresets) ? parsed.dnsPresets : [parsed.dnsPreset || fallback.dnsPreset],
       dnsCustom: typeof parsed.dnsCustom === 'string' ? parsed.dnsCustom : fallback.dnsCustom,
       personalDns: personalDnsSettings(parsed.personalDns),
+      alwaysDirect: readAlwaysDirectPolicy(parsed.alwaysDirect),
       ...directDnsSettings(parsed),
       allNodes: parsed.allNodes !== false,
       excludedNodeIds: Array.isArray(parsed.excludedNodeIds) ? parsed.excludedNodeIds.map(Number).filter(Boolean) : fallback.excludedNodeIds,
@@ -19256,7 +19290,7 @@ function getRoutingConfig() {
     }
     return normalized;
   } catch (_) {
-    return getDefaultRoutingConfig();
+    return fallback;
   }
 }
 
@@ -20069,6 +20103,7 @@ function buildHappJsonConfig(client, lines, subscriptionName, routingEnabledForT
       existing.splice(at, 0, ...rules);
     }
   }
+  applyAlwaysDirect(normalized, baseRoutingCfg);
   prepareJsonDns(normalized.dns, { fastFallback: options.fastDnsFallback, personalDns: routingCfg.personalDns });
   return normalized;
 }

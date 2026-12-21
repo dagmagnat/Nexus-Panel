@@ -272,7 +272,50 @@ function applyJsonRoutingDns(config, routing, { active = false, mode = '', direc
   return config;
 }
 
+function applyAlwaysDirect(config, routing) {
+  const policy = routing?.alwaysDirect;
+  if (routing?.enabled === false || !policy || (!policy.domains.length && !policy.ips.length)) return config;
+
+  config.routing ??= { domainStrategy: 'AsIs', rules: [] };
+  if (policy.ips.length && config.routing.domainStrategy !== 'IPOnDemand') {
+    config.routing.domainStrategy = 'IPOnDemand';
+  }
+
+  const rules = config.routing.rules || [];
+  const firstRules = rule => rule.outboundTag === 'block' || (rule.inboundTag?.length && !rule.domain && !rule.ip);
+  const directRules = [];
+  if (policy.domains.length) {
+    directRules.push({ type: 'field', domain: policy.domains, outboundTag: 'direct' });
+    for (const inbound of config.inbounds || []) {
+      if (['socks', 'http'].includes(inbound.protocol) && inbound.sniffing?.enabled !== true) {
+        inbound.sniffing = { enabled: true, routeOnly: true, destOverride: ['http', 'tls', 'quic'] };
+      }
+    }
+    let resolvers;
+    try {
+      resolvers = parseDirectDnsServers(policy.dnsPresets, policy.dnsCustom, routing.personalDns);
+    } catch (_) {
+      // A settings import can leave a reference to a deleted personal DNS.
+      resolvers = parseDirectDnsServers(['doh_yandex'], '');
+    }
+    const tag = 'nexus-dns-always-direct';
+    config.dns.servers = [
+      ...resolvers.map((server, index) => ({
+        ...server, tag, domains: policy.domains, skipFallback: true,
+        ...(index === resolvers.length - 1 ? { finalQuery: true } : {})
+      })),
+      ...config.dns.servers
+    ];
+    directRules.unshift({ type: 'field', inboundTag: [tag], outboundTag: 'direct' });
+  }
+  if (policy.ips.length) directRules.push({ type: 'field', ip: policy.ips, outboundTag: 'direct' });
+  config.routing.rules = [
+    ...rules.filter(firstRules), ...directRules, ...rules.filter(rule => !firstRules(rule))
+  ];
+  return config;
+}
+
 module.exports = {
-  RULE_DNS_GROUPS, personalDnsSettings, personalDnsGroups, dnsEditorSelection, directDnsSettings, parseDirectDnsServers, applyJsonRoutingDns,
+  RULE_DNS_GROUPS, personalDnsSettings, personalDnsGroups, dnsEditorSelection, directDnsSettings, parseDirectDnsServers, applyJsonRoutingDns, applyAlwaysDirect,
   prepareJsonDns, prepareIncyAutoSelectDns, DIRECT_DNS_TAG, PROXY_DNS_TAG
 };

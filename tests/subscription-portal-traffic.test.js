@@ -1146,6 +1146,24 @@ test('multiple auto-connections create, edit, toggle and delete independently vi
   assert.ok(autoDns.routing.rules.some(x=>x.inboundTag?.includes('nexus-dns-proxy')&&x.balancerTag&&!x.outboundTag),'autoconnect DNS proxy must use the balancer, not a renamed-away proxy tag');
   assert.ok(autoDns.routing.rules.some(x=>x.inboundTag?.includes('nexus-dns-direct')&&x.outboundTag==='direct'));
   assert.ok(autoDns.inbounds.every(x=>x.sniffing.routeOnly===true));
+  const routingPage = await request('/routing');
+  assert.match(await routingPage.text(), /data-routing-panel="direct"/);
+  dnsRoutingForm.set('custom_domains', 'full:ip-check.example.com');
+  dnsRoutingForm.set('always_direct_domains', 'full:ip-check.example.com');
+  dnsRoutingForm.set('always_direct_ips', '203.0.113.10/32');
+  dnsRoutingForm.set('always_direct_dns_presets', JSON.stringify(['doh_yandex', 'doh_google']));
+  const alwaysDirectSaved = await post('/routing', dnsRoutingForm);
+  assert.ok(!alwaysDirectSaved.headers.get('location').includes('error='));
+  const published = await configs();
+  for (const profile of [published.find(x => x.autoSelect), published.find(x => !x.autoSelect)]) {
+    const domainRules = profile.routing.rules.filter(rule => rule.domain?.includes('full:ip-check.example.com'));
+    assert.equal(domainRules[0].outboundTag, 'direct');
+    assert.ok(profile.routing.rules.some(rule => rule.ip?.includes('203.0.113.10/32') && rule.outboundTag === 'direct'));
+    const directDns = profile.dns.servers.filter(server => server.tag === 'nexus-dns-always-direct');
+    assert.deepEqual(directDns.map(server => new URL(server.address).hostname),
+      ['common.dot.dns.yandex.net', 'dns.google']);
+    assert.ok(directDns.at(-1).finalQuery);
+  }
   await stopApp(app);app=await startApp(dataDir);
   assert.deepEqual((await configs()).filter(x=>x.autoSelect).map(x=>x.title),['⚡ Европа 2']);
   assert.ok((await configs()).find(x=>x.autoSelect).dns.servers.some(x=>x.tag==='nexus-dns-direct'),'direct DNS persists after restart');

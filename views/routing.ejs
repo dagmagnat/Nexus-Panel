@@ -170,7 +170,7 @@
 <link rel="stylesheet" href="/css/routing-workspace.css?v=2.7.46" />
 <div class="routing-workspace">
   <nav class="routing-section-nav" role="tablist" aria-label="Разделы маршрутизации">
-    <% [['rules','Правила и узлы'],['priority','Всегда через VPN'],['adblock','Блокировка рекламы'],['dns','DNS-серверы'],['sources','GeoSite / GeoIP'],['advanced','Совместимость']].forEach(([key,title]) => { %>
+    <% [['rules','Правила и узлы'],['priority','Всегда через VPN'],['direct','Всегда напрямую'],['adblock','Блокировка рекламы'],['dns','DNS-серверы'],['sources','GeoSite / GeoIP'],['advanced','Совместимость']].forEach(([key,title]) => { %>
       <button type="button" role="tab" data-routing-tab="<%= key %>" aria-controls="routing-panel-<%= key %>"><%= title %></button>
     <% }) %>
   </nav>
@@ -269,6 +269,30 @@
           <div class="field half"><label for="force-proxy-domains">Домены / GeoSite → всегда через VPN</label><textarea id="force-proxy-domains" name="custom_domains" rows="6" placeholder="example.ru&#10;full:service.example.ru"><%= customDomainsText %></textarea><small class="hint">По одному в строке. <code>example.ru</code> включает поддомены, <code>full:example.ru</code> — точное имя. Также поддерживаются <code>geosite:</code>, <code>regexp:</code> и <code>keyword:</code>.</small></div>
           <div class="field half"><label for="force-proxy-ips">IP / CIDR / GeoIP → всегда через VPN</label><textarea id="force-proxy-ips" name="custom_ips" rows="6" placeholder="203.0.113.10/32&#10;203.0.113.0/24&#10;2001:db8::/32"><%= customIpsText %></textarea><small class="hint">IPv4/IPv6, подсеть CIDR или <code>geoip:</code>, по одному в строке. IP-правило не определяет DNS по имени; если известен домен, добавьте и его. Сохраните и обновите JSON-подписку в приложении.</small></div>
         </div>
+      </section>
+
+      <section class="routing-mode-rules" id="routing-panel-direct" data-routing-panel="direct">
+        <h3>Всегда напрямую · общий список</h3>
+        <p class="hint">Эти адреса идут напрямую во всех JSON-профилях при включённой маршрутизации, включая автовыбор. Список имеет приоритет над правилами узлов и списком «Всегда через VPN». Блокировки проверяются первыми.</p>
+        <div class="form-grid">
+          <div class="field half">
+            <label for="always-direct-domains">Домены / GeoSite → всегда напрямую</label>
+            <textarea id="always-direct-domains" name="always_direct_domains" rows="6" placeholder="full:example.ru&#10;domain:example.org&#10;geosite:category-ru"><%= alwaysDirect.domains.join('\n') %></textarea>
+          </div>
+          <div class="field half">
+            <label for="always-direct-ips">IP / CIDR / GeoIP → всегда напрямую</label>
+            <textarea id="always-direct-ips" name="always_direct_ips" rows="6" placeholder="203.0.113.10/32&#10;geoip:ru"><%= alwaysDirect.ips.join('\n') %></textarea>
+          </div>
+          <div class="field half">
+            <label>DNS для доменов этого списка</label>
+            <%- include('partials_dns_picker', { groups: ruleDnsGroups, selected: alwaysDirect.dnsPresets, fieldName: 'always_direct_dns_presets' }) %>
+          </div>
+          <div class="field half">
+            <label for="always-direct-dns-custom">Ручные DNS / DoH</label>
+            <textarea id="always-direct-dns-custom" name="always_direct_dns_custom" rows="3" placeholder="77.88.8.8&#10;https://common.dot.dns.yandex.net/dns-query"><%= alwaysDirect.dnsCustom %></textarea>
+          </div>
+        </div>
+        <p class="hint">DNS-запросы для доменов списка идут напрямую в выбранном порядке. Для буквальных IP DNS-запрос не нужен.</p>
       </section>
 
       <div data-routing-panel="adblock" id="routing-panel-adblock">
