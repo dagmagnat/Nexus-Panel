@@ -104,8 +104,8 @@ test('LTE line adds node quotas, keeps separate balances and skips unlimited map
     { traffic_gb: 30, used_bytes: 2 * gib },
     { traffic_gb: 0, used_bytes: 120 * gib }
   ];
-  assert.equal(ctx.formatLteInfoLine(rows, 'LTE'), '📱 LTE · 8 / 90 ГБ · осталось 82 ГБ');
+  assert.equal(ctx.formatLteInfoLine(rows, 'LTE'), 'LTE 8 / 90 ГБ осталось 82 ГБ');
   rows[0].used_bytes = 32 * gib;
-  assert.equal(ctx.formatLteInfoLine(rows, 'Резерв'), '📱 Резерв · 35 / 90 ГБ · осталось 57 ГБ');
+  assert.equal(ctx.formatLteInfoLine(rows, '📶 Резерв'), '📶 Резерв 35 / 90 ГБ осталось 57 ГБ');
   assert.equal(ctx.formatLteInfoLine(rows.slice(-1), 'LTE'), '');
 });

@@ -427,13 +427,13 @@ test('subscription info reports only selected LTE allowances and reflects a refr
       assert.ok(announce?.startsWith('base64:'));
       return Buffer.from(announce.slice(7), 'base64').toString('utf8');
     };
-    assert.equal(await getInfo(), '📱 LTE · 15 / 90 ГБ · осталось 75 ГБ');
+    assert.equal(await getInfo(), 'LTE 15 / 90 ГБ осталось 75 ГБ');
 
     // With live polling disabled the next refresh still reflects saved counters.
     set.run('subscription_live_usage', '0');
     db.prepare('UPDATE client_nodes SET used_bytes=?,upload_bytes=0,download_bytes=? WHERE client_id=? AND node_id=?')
       .run(6 * gib, 6 * gib, clientId, lte[0]);
-    assert.equal(await getInfo(), '📱 LTE · 16 / 90 ГБ · осталось 74 ГБ');
+    assert.equal(await getInfo(), 'LTE 16 / 90 ГБ осталось 74 ГБ');
   } finally {
     db.close();
   }

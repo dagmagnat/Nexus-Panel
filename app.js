@@ -3797,7 +3797,7 @@ function formatLteInfoLine(rows, label) {
   if (!total) return '';
   const locale = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
   const gb = bytes => locale.format(bytes / 1024 ** 3);
-  return `📱 ${label} · ${gb(used)} / ${gb(total)} ГБ · осталось ${gb(remaining)} ГБ`;
+  return `${label} ${gb(used)} / ${gb(total)} ГБ осталось ${gb(remaining)} ГБ`;
 }
 
 function getClientLteInfoLine(clientRow) {
