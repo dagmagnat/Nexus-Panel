@@ -19739,6 +19739,24 @@ function buildAutoSelectJsonConfig(profile, client, entries, subscriptionName, m
     }
   }
 
+  // Auto uses one routing table even when its active outbound changes.
+  // Inherit only the direct resolver choice from selective primary rules.
+  if (routingEnabled && availablePrimaryEntries.length && config.dns?.servers?.some(s => s?.tag === 'nexus-dns-direct')) {
+    const selective = (routingCfg.ruleGroups || []).filter(group =>
+      group.mode === 'node-selective' && group.enabled !== false &&
+      availablePrimaryEntries.some(entry => group.nodeIds.includes(Number(entry.nodeId))));
+    if (selective.length && selective.every(group => group.directDnsEnabled && group.directDnsMode === 'system-default')) {
+      const seen = new Set();
+      config.dns.servers = config.dns.servers.flatMap(server => {
+        if (server?.tag !== 'nexus-dns-direct' || !server.domains?.length) return [server];
+        const key = JSON.stringify(server.domains);
+        if (seen.has(key)) return [];
+        seen.add(key);
+        return [{ address: 'localhost', domains: server.domains, tag: server.tag, skipFallback: true, finalQuery: true }];
+      });
+    }
+  }
+
   const tagPrefix = `auto-${Number(profile.id)}-node-`;
   const candidateOutbounds = (config.outbounds || []).filter(outbound => /^proxy(?:-|$)/.test(String(outbound?.tag || '')));
   // Xray matches selectors by prefix. Equal-width indices keep node 1
