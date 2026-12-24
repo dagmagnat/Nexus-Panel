@@ -194,10 +194,51 @@
 
       <div data-routing-panel="rules" id="routing-panel-rules">
       <div class="section-title-row">
+
+      </div>
+      <details class="routing-mode-assignment" id="route-preview">
+        <summary style="cursor:pointer;font-weight:650">Проверить маршрут</summary>
+        <p class="hint">Сравнение сохранённых правил и автовыбора. Можно указать IP назначения с устройства для проверки GeoIP. Сайт не запрашивается. Версия GeoData и доступные клиенту узлы могут отличаться.</p>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end">
+          <label class="field" style="flex:1;min-width:160px">Домен или IP<input type="text" maxlength="253" placeholder="youtube.com" autocomplete="off"></label>
+          <label class="field" style="flex:1;min-width:160px">IP для домена · необязательно<input type="text" maxlength="45" placeholder="203.0.113.1" autocomplete="off"></label>
+          <button type="button" class="btn-secondary">Проверить</button>
+        </div>
+        <div role="status" style="margin-top:12px;overflow-wrap:anywhere"></div>
+      </details>
+      <script>
+      (()=>{
+        const box=document.getElementById('route-preview'), button=box.querySelector('button');
+        const [q,ip]=box.querySelectorAll('input'), out=box.querySelector('[role=status]');
+        for(const el of [q,ip]) el.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();button.click();}});
+        button.onclick=async()=>{
+          if(!q.value.trim()){ q.focus();return; }
+          button.disabled=true;out.textContent='Проверяем правила и загружаем GeoData…';
+          try {
+            const response=await fetch('/routing/preview',{method:'POST',body:new URLSearchParams({
+              _csrf:'<%= typeof csrfToken==="undefined"?"":csrfToken %>',_workspace:'<%= typeof workspaceId==="undefined"?"main":workspaceId %>',
+              query:q.value,address:ip.value
+            })});
+            const data=await response.json();
+            out.textContent=data.error||('Расчёт по сохранённым настройкам · '+data.source+' · без проверки связи');
+            for(const r of data.results||[]){
+              const item=document.createElement('div'), head=document.createElement('strong');
+              item.style.cssText='padding:10px 0;border-top:1px solid #8994aa44;margin-top:6px';
+              head.textContent=r.label+' → '+r.path+(r.unknown.length?' (предварительно)':'');
+              item.append(head,document.createElement('br'),[r.reason,r.note].filter(Boolean).join(' · '));
+              if(r.unknown.length)item.append(document.createElement('br'),'Не проверено: '+r.unknown.join(', '));
+              out.append(item);
+            }
+          } catch {out.textContent='Проверка не выполнена. Обновите страницу и повторите.';}
+          finally {button.disabled=false;}
+        };
+      })();
+      </script>
+      <div class="section-title-row">
         <h3>Правила по списку</h3>
         <button type="button" class="btn-secondary" id="routing-add-rule">+ Добавить правило</button>
       </div>
-      <p class="hint">У каждого правила свои узлы, список и DNS. Узел можно выбрать в одном правиле. Автовыбор использует правило основных узлов, если оно у них общее. Если основные узлы назначены разным правилам, применяются общие настройки маршрутизации.</p>
+      <p class="hint">У каждого правила свои узлы, список и DNS. Узел можно выбрать в одном правиле. Автовыбор берёт правило первого доступного в подписке основного узла с назначением. При переключении в приложении правило сохраняется. Если выданы только резервные узлы, применяется их правило.</p>
       <input type="hidden" name="routing_groups" id="routing-groups-payload" />
       <% const emptyRule = { mode: 'node-selective', nodeIds: [], domains: [], ips: [], directDnsEnabled: false, directDnsPreset: 'doh_yandex', directDnsCustom: '' }; %>
       <div class="routing-mode-assignments" id="routing-rule-list">

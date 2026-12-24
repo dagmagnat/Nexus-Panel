@@ -1336,3 +1336,74 @@ test('personal visibility overrides global hiding in Happ and INCY while keeping
     assert.ok(decodeURIComponent(plain).includes('Финляндия'));
   }
 });
+
+test('routing preview and subscription inherit first primary policy over reserves', { timeout:60000 }, async t => {
+  const dataDir=fs.mkdtempSync(path.join(projectRoot,'.tmp-multi-auto-'));
+  const mock=await startMock3xui();let app,db;
+  t.after(async()=>{await stopApp(app);db?.close();await new Promise(r=>mock.server.close(r));fs.rmSync(dataDir,{recursive:true,force:true});});
+  app=await startApp(dataDir);seedSubscription(dataDir,mock.port);
+  db=new Database(path.join(dataDir,'app.db'));
+  const c=db.prepare('SELECT * FROM clients').get();
+  db.prepare('UPDATE clients SET traffic_gb=0 WHERE id=?').run(c.id);
+  const node2=addSubscriptionNode(db,{mockPort:mock.port,name:'Finland',countryCode:'FI',countryName:'Финляндия',clientId:c.id,uuid:c.uuid,trafficGb:0});
+  const node3=addSubscriptionNode(db,{mockPort:mock.port,name:'Sweden',countryCode:'SE',countryName:'Швеция',clientId:c.id,uuid:c.uuid,trafficGb:0});
+  const node1=db.prepare('SELECT id FROM nodes ORDER BY id LIMIT 1').get().id;
+  const cookieJar=new Map();
+  const request=async(route,options={})=>{
+    const headers=new Headers(options.headers||{});headers.set('X-Nexus-Workspace','main');
+    if(cookieJar.size)headers.set('Cookie',[...cookieJar].map(([k,v])=>`${k}=${v}`).join('; '));
+    const r=await fetch(`http://127.0.0.1:${app.port}${route}`,{...options,headers,redirect:'manual'});
+    for(const value of r.headers.getSetCookie()){const pair=value.split(';')[0],i=pair.indexOf('=');cookieJar.set(pair.slice(0,i),pair.slice(i+1));}return r;
+  };
+  const readCsrf=html=>{const m=html.match(/name="csrf-token" content="([^"]+)"/);assert.ok(m);return m[1];};
+  const loginCsrf=readCsrf(await(await request('/login')).text());
+  const post=(route,body)=>request(route,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body instanceof URLSearchParams?body:new URLSearchParams(body)});
+  const login=await post('/login',{_csrf:loginCsrf,username:'admin',password:'test-password-strong'});
+  assert.equal(login.headers.get('location'),'/dashboard');
+  const html=await(await request('/nodes?create=auto_select')).text();
+  assert.match(html,/Новое автоподключение/);assert.match(html,/<option value="auto_select" selected>/);
+  assert.match(html,/data-create-auto-select/);
+  const csrf=readCsrf(html);
+  const forms=[
+    {name:'Европа',nodes:[node1],reserve:[node2,node3],seconds:3},
+    {name:'CDN',nodes:[node1,node3],seconds:60},
+    {name:'Резерв',nodes:[node2,node3],seconds:120}
+  ];
+  function form(spec){
+    const body=new URLSearchParams({_csrf:csrf,node_type:'auto_select',auto_select_name:spec.name,auto_select_icon:'⚡',auto_select_probe_interval_seconds:String(spec.seconds),auto_select_probe_url:'https://cp.cloudflare.com/generate_204'});
+    for(const id of spec.nodes)body.append('auto_select_node_ids',String(id));
+    for(const id of spec.reserve || [])body.append('auto_select_emergency_node_ids',String(id));
+    return body;
+  }
+  for(const spec of forms){
+    const r=await post('/nodes',form(spec));assert.equal(r.status,302);
+    const location=new URL(r.headers.get('location'),'http://local');assert.equal(location.searchParams.get('create'),'auto_select');assert.ok(!location.searchParams.has('error'),location.toString());
+  }
+  const profiles=db.prepare('SELECT * FROM auto_select_profiles ORDER BY id').all();
+  assert.equal(profiles.length,3);assert.deepEqual(profiles.map(p=>p.name),forms.map(f=>f.name));
+  assert.equal(new Set(profiles.map(p=>p.id)).size,3);
+  const configs=async()=>{const r=await request('/json/portal-user?download=1');assert.equal(r.status,200);return r.json();};
+  const mixedRouting = new URLSearchParams({_csrf:csrf,routing_enabled:'1',dns_preset:'yandex',routing_groups:JSON.stringify([
+    {mode:'node-selective',nodeIds:[node1],domains:'domain:youtube.com',directDnsEnabled:true,directDnsPreset:'google'},
+    {mode:'proxy-except',nodeIds:[node2,node3],domains:'domain:example.ru',directDnsEnabled:true,directDnsPreset:'doh_yandex'}
+  ])});
+  const mixedSaved=await post('/routing',mixedRouting);
+  assert.ok(!mixedSaved.headers.get('location').includes('error='));
+  const mixedAuto=(await configs()).find(x=>x.autoSelect?.profileId===profiles[0].id);
+  assert.equal(mixedAuto.dns.servers.find(x=>x.tag==='nexus-dns-list').address,'8.8.8.8');
+  assert.ok(!mixedAuto.dns.servers.some(x=>x.tag==='nexus-dns-direct'));
+  assert.ok(mixedAuto.routing.rules.some(x=>x.domain?.includes('domain:youtube.com')&&x.balancerTag===`auto-${profiles[0].id}-main-balancer`));
+  assert.equal(mixedAuto.routing.rules.at(-1).outboundTag,'direct');
+
+
+  const page=await(await request('/routing')).text();
+  assert.ok(page.includes('id="route-preview"'));
+  const check=await post('/routing/preview',{_csrf:csrf,query:'youtube.com'});
+  assert.equal(check.status,200);
+  const data=await check.json();
+  assert.equal(data.results[0].path,'VPN');
+  assert.match(data.results[0].reason,/youtube/);
+  assert.equal(data.results.find(x=>x.label==='Правило 1').path,'VPN');
+  const direct=await post('/routing/preview',{_csrf:csrf,query:'example.ru'});
+  assert.equal((await direct.json()).results[0].path,'Напрямую');
+});
