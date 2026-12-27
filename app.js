@@ -14807,6 +14807,9 @@ app.post('/routing/preview', requireAuth, async (req,res)=>{
   }
 });
 
+const dnsGuard = require('./lib_dns_guard');
+dnsGuard.install({app,requireAuth,getSetting,setSetting,config:getRoutingConfig,notify:sendTelegramNotification});
+
 app.get('/routing', requireAuth, (req, res) => {
   const cfg = getRoutingConfig();
   let directDnsError = '';
@@ -20329,6 +20332,7 @@ function buildHappJsonConfig(client, lines, subscriptionName, routingEnabledForT
     }
   }
   applyAlwaysDirect(normalized, baseRoutingCfg);
+  if (routingActive && routingMode === 'node-selective') dnsGuard.protect(normalized,getSetting('dns_guard_mode','off'));
   prepareJsonDns(normalized.dns, { fastFallback: options.fastDnsFallback, personalDns: routingCfg.personalDns });
   return normalized;
 }

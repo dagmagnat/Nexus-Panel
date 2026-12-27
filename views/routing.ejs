@@ -408,6 +408,74 @@
 
       </div>
       <div data-routing-panel="dns" id="routing-panel-dns">
+      <details class="routing-personal-dns" id="dns-guard">
+        <summary>Защита DNS и мониторинг</summary>
+        <p class="hint">Для правил «только список через VPN» с отдельным DNS списка. Прямые запросы и правила исключений сохраняют свои настройки. В защищённом режиме остаются только HTTPS-адреса по порядку. Если их нет, используется Google DoH.</p>
+        <label class="field">DNS списка
+          <select id="guard-mode" disabled>
+            <option value="off">Как в правилах</option>
+            <option value="strict">Только DoH · порядок из правила</option>
+            <option value="google">Только DoH · сначала Google</option>
+          </select>
+        </label>
+        <p><label><input id="guard-monitor" type="checkbox"> Проверять свой и Google DoH каждые 10 минут</label></p>
+        <p><label><input id="guard-alerts" type="checkbox"> Telegram после двух сбоев, при скором истечении сертификата и восстановлении</label></p>
+        <small id="guard-tg"></small>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0">
+          <button type="button" class="btn-main" id="guard-save" disabled>Сохранить защиту DNS</button>
+          <button type="button" class="btn-secondary" id="guard-test">Сравнить DNS сейчас</button>
+        </div>
+        <small class="hint">Сравнение с сервера панели. Ручная проверка также отправляет открытые запросы Google на порт 53 для youtube.com, whatsapp.com и example.org. Расхождение ответов само по себе не доказывает перехват. Сертификат проверяется при подключении по HTTPS.</small>
+        <p role="status" id="guard-msg"></p>
+        <div id="guard-results" style="overflow:auto"></div>
+        <details><summary>История · последние 144 проверки</summary><div id="guard-history" style="max-height:270px;overflow:auto"></div></details>
+      </details>
+      <script>
+      (()=>{
+        const el=id=>document.getElementById('guard-'+id);
+        const box=document.getElementById('dns-guard');
+        const date=t=>new Date(t).toLocaleString('ru-RU');
+        function show(h){
+          const out=el('results');out.replaceChildren();
+          if(!h)return;
+          const title=document.createElement('p');
+          title.textContent=date(h.at)+(h.mismatch.length?' · Расхождение NXDOMAIN: '+h.mismatch.join(', '):'');
+          out.append(title);
+          const table=document.createElement('table');table.style.width='100%';
+          const row=(values)=>{const tr=table.insertRow();for(const v of values){const cell=tr.insertCell();cell.textContent=v;cell.style.padding='6px';}};
+          row(['Сервер','Домен','Ответ','Время','TLS до']);
+          for(const r of h.rows)row([r.label,r.name,r.status,r.ms+' мс',r.until?new Date(r.until).toLocaleDateString('ru-RU'):'—']);
+          out.append(table);
+        }
+        async function send(action){
+          el('save').disabled=el('test').disabled=true;
+          el('msg').textContent='Загрузка…';
+          try{
+            const res=await fetch('/routing/dns-guard',{method:'POST',body:new URLSearchParams({
+              _csrf:'<%= typeof csrfToken==="undefined"?"":csrfToken %>',_workspace:'<%= typeof workspaceId==="undefined"?"main":workspaceId %>',
+              action,mode:el('mode').value,monitor:+el('monitor').checked,alerts:+el('alerts').checked
+            })});
+            const data=await res.json();if(!res.ok||data.error)throw Error();
+            if(action!=='test'){
+              el('mode').value=data.mode;el('mode').disabled=false;
+              el('monitor').checked=data.monitor;el('alerts').checked=data.alerts;
+            }
+            el('tg').textContent=data.telegram?'Для оповещений нужен включённый мониторинг.':'Общие уведомления Telegram выключены.';
+            const history=el('history');history.replaceChildren();
+            for(const h of data.history){
+              const b=document.createElement('button');b.type='button';b.className='btn-secondary';
+              b.textContent=date(h.at)+' · ошибок '+h.rows.filter(r=>r.status!=='OK').length;
+              b.onclick=()=>show(h);history.append(b);
+            }
+            show(data.history[0]);
+            el('msg').textContent=action==='save'?'Защита сохранена. Обновите подписку.':data.history.length?'':'Проверок пока нет.';
+          }catch{el('msg').textContent='Ошибка загрузки. Обновите страницу.';}
+          finally{el('save').disabled=el('mode').disabled;el('test').disabled=false;}
+        }
+        el('test').onclick=()=>send('test');el('save').onclick=()=>send('save');
+        box.addEventListener('toggle',()=>{if(box.open&&el('mode').disabled)send('read');});
+      })();
+      </script>
       <h3>Основной DNS для JSON-подписки</h3>
       <p class="hint">Используется для доменов без отдельного DNS в правиле. Включённый DNS списка имеет приоритет для совпавших доменов. Эти настройки применяются к DNS-запросам, которые обрабатывает клиент.</p>
       <div class="form-grid">
