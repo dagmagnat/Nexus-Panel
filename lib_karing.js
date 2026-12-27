@@ -2,7 +2,7 @@
 
 const { createHmac, timingSafeEqual } = require('node:crypto');
 
-const tokenPattern = /^(karing|router|sub)-(\d+)-([a-f0-9]{48})$/;
+const tokenPattern = /^(karing|router|sub|base64|xjson[1-9][0-9]*)-(\d+)-([a-f0-9]{48})$/;
 const supportedProtocols = new Set([
   'vless', 'vmess', 'trojan', 'ss', 'shadowsocks', 'ssr', 'hysteria',
   'hysteria2', 'hy2', 'tuic', 'wireguard', 'anytls', 'socks'
@@ -33,7 +33,7 @@ function createKaringLinks({ db, secret, baseUrl, name }) {
   }
 
   function rewrite(req, res, next) {
-    const path = req.path.match(/^\/sub-plain\/((?:karing|router|sub)-\d+-[^/]+)$/);
+    const path = req.path.match(/^\/sub-plain\/((?:karing|router|sub|base64|xjson[1-9][0-9]*)-\d+-[^/]+)$/);
     if (!path) return next();
     if (req.method !== 'GET' && req.method !== 'HEAD') return res.sendStatus(405);
     res.setHeader('Cache-Control', 'private, no-store');
@@ -44,13 +44,17 @@ function createKaringLinks({ db, secret, baseUrl, name }) {
     if (!client || !timingSafeEqual(Buffer.from(match[3]), Buffer.from(sign(match[1], client)))) return res.sendStatus(404);
     req.nexusKaring = match[1] === 'karing';
     req.nexusRouter = match[1] === 'router';
-    req.nexusPlainApp = match[1] === 'sub';
+    req.nexusXrayNode = match[1].startsWith('xjson') ? Number(match[1].slice(5)) : 0;
+    req.nexusBase64 = match[1] === 'base64';
+    req.nexusPlainApp = match[1] === 'sub' || req.nexusBase64 || !!req.nexusXrayNode;
     req.nexusPrivateSubscription = { clientId: client.id };
     req.url = '/sub-plain/' + encodeURIComponent(client.sub_slug);
     next();
   }
 
   return { links, routerUrl: client => subscriptionUrl('router', client),
+    base64Url: client => subscriptionUrl('base64', client),
+    xrayUrl: (client,id) => subscriptionUrl('xjson'+id, client),
     plainUrl: client => subscriptionUrl('sub', client), rewrite };
 }
 

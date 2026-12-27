@@ -18609,12 +18609,13 @@ function visiblePlainSubscriptionEntries(client, entries, { includeFallbackNodes
   });
 }
 
-async function listRouterNodeLinks(client) {
+async function listRouterNodeLinks(client, xray = false) {
   if (Number(client.enabled) !== 1 || isClientExpired(client) || isClientActivationPending(client)) return [];
   const entries = await buildSubscriptionEntries(client, true, {
     excludeNodeIds: getSubscriptionReservedNodeIds(), excludePolicyOnly: true
   });
-  return visiblePlainSubscriptionEntries(client, entries).flatMap(({ line }) => {
+  return visiblePlainSubscriptionEntries(client, entries).flatMap(({ line, nodeId }) => {
+    if (xray && (!Number.isSafeInteger(Number(nodeId)) || Number(nodeId)<1 || !/^vless:\/\//i.test(line))) return [];
     if (!/^(?:vless|ss):\/\//i.test(line)) return [];
     try {
       const uri = new URL(line);
@@ -18622,7 +18623,7 @@ async function listRouterNodeLinks(client) {
       try { name = decodeURIComponent(uri.hash.slice(1)); } catch (_) { name = ''; }
       const transport = [uri.protocol.slice(0, -1), uri.searchParams.get('type'), uri.searchParams.get('security')]
         .filter(Boolean).map(value => value.toUpperCase()).join(' / ');
-      return [{ label: `${name || uri.hostname || 'Узел'} · ${transport}`, link: line }];
+      return [{ label: `${name || uri.hostname || 'Узел'} · ${transport}`, ...(xray ? {nodeId:Number(nodeId)} : {link:line}) }];
     } catch (_) { return []; }
   });
 }
@@ -18664,6 +18665,20 @@ app.get('/sub-plain/:slug', async (req, res) => {
       includeFallbackNodes: req.nexusKaring && deviceState?.allowed && !isClientExpired(client)
     });
   }
+  if (req.nexusXrayNode) {
+    const entry = visibleEntries.find(e=>Number(e.nodeId)===req.nexusXrayNode && /^vless:\/\//i.test(e.line));
+    if (!entry) return res.status(404).send('Node unavailable');
+    try {
+      const outbound = parseVlessLineToOutbound(entry.line,0,{nodeId:req.nexusXrayNode,preserveXhttpExtra:true});
+      if (outbound?.protocol !== 'vless') throw Error();
+      if (outbound.streamSettings?.network === 'raw') outbound.streamSettings.network='tcp';
+      res.setHeader('Content-Disposition','attachment; filename="xray.json"');
+      return res.json({log:{loglevel:'warning'},inbounds:[
+        {listen:'127.0.0.1',port:10808,protocol:'socks',settings:{udp:true}},
+        {listen:'127.0.0.1',port:10809,protocol:'http',settings:{}}
+      ],outbounds:[outbound]});
+    } catch { return res.status(422).send('Unsupported node'); }
+  }
   const lines = visibleEntries
     .map(entry => String(entry?.line || '').trim())
     .filter(line => req.nexusRouter ? /^vless:\/\//i.test(line) : req.nexusKaring || req.nexusPlainApp ? supportsKaringLink(line)
@@ -18678,7 +18693,7 @@ app.get('/sub-plain/:slug', async (req, res) => {
   res.setHeader('Pragma', 'no-cache');
   res.setHeader('Expires', '0');
   if (req.nexusRouter && !lines.length && res.statusCode === 200) return res.status(404).send('No VLESS nodes available for this router.');
-  res.send(lines.join('\n'));
+  res.send(req.nexusBase64 ? Buffer.from(lines.join('\n')).toString('base64') : lines.join('\n'));
 });
 
 app.get('/hiddify/:slug', async (req, res) => {

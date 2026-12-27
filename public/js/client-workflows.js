@@ -123,7 +123,7 @@
 
   const dialog = document.getElementById('clientAppDialog');
   if (!dialog) return;
-  const apps = { happ: 'Happ', incy: 'INCY', karing: 'Karing', router: 'Роутер', sub: 'Обычная SUB', portal: 'Личный кабинет' };
+  const apps = { happ: 'Happ', incy: 'INCY', karing: 'Karing', router: 'Роутер', sub: 'Обычная SUB', base64:'SUB Base64', xjson:'Xray JSON', portal: 'Личный кабинет' };
   const choices = document.getElementById('clientAppChoices');
   const buttons = choices.querySelectorAll('[data-sub-app]');
   const status = document.getElementById('clientAppStatus');
@@ -135,7 +135,10 @@
   const routerNode = document.getElementById('clientRouterNode');
   const copyNode = document.getElementById('clientRouterNodeCopy');
   let clientId, pending, nodeRequest, currentLink, nodeLinks = [];
+  const xrayField=document.getElementById('xrayField'), xrayNode=document.getElementById('xrayNode');
+  xrayNode.onchange=()=>choices.querySelector('[data-sub-app="xjson"]').click();
   function clearPreview(message) {
+    xrayField.hidden=true;
     if (pending) pending.abort();
     if (nodeRequest) nodeRequest.abort();
     currentLink = '';
@@ -165,6 +168,7 @@
     const button = event.target.closest('[data-sub-app]');
     if (!button) return;
     const app = button.dataset.subApp;
+    const nodeId=app==='xjson' && !xrayField.hidden ? xrayNode.value : '';
     const name = apps[app];
     clearPreview('Подготавливаю ссылку ' + name + '…');
     buttons.forEach(choice => choice.setAttribute('aria-pressed', String(choice === button)));
@@ -173,15 +177,23 @@
     try {
       const response = await fetch('/clients/' + encodeURIComponent(clientId) + '/app-subscription', {
         method: 'POST',
-        body: new URLSearchParams({ app }),
+        body: new URLSearchParams({ app,nodeId }),
         signal: controller.signal,
       });
       const result = await response.json();
       if (controller.signal.aborted) return;
       if (!response.ok) throw new Error(result.error || 'Ссылка недоступна.');
+      if(controller.signal.aborted) return;
+      if(app==='xjson'){
+        xrayNode.replaceChildren(...result.nodes.map(n=>new Option(n.label,n.nodeId)));
+        xrayNode.value=String(result.nodeId);
+        xrayField.hidden=false;
+      }
       currentLink = result.importUrl || result.link;
       status.textContent = {
         router: 'HTTPS-подписка VLESS для RouteWolf и Forkop. Для Podkop выберите отдельный узел ниже.',
+        base64:'Подписка Base64. Вставьте HTTPS-ссылку в раздел подписок приложения.',
+        xjson:'Один узел без автовыбора и правил Nexus. QR содержит ссылку. Для импорта из файла откройте ссылку и сохраните xray.json. Старые ядра могут не поддерживать XHTTP или REALITY.',
         sub: 'Обычная HTTPS-подписка для Hiddify, Forkop и совместимых приложений.',
         karing: 'Наведите камеру телефона на QR-код и нажмите «Подключиться в Karing». При ручном импорте ссылки включите X-HWID.',
         portal: 'Клиент откроет кабинет и выберет приложение для подключения.',

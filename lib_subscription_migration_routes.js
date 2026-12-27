@@ -50,14 +50,22 @@ function attachSubscriptionMigrationRoutes({ app, db, migration, karingLinks, ro
     const client = db.prepare('SELECT * FROM clients WHERE id = ?').get(Number(req.params.id));
     if (!client) return res.status(404).json({ error: 'Клиент не найден.' });
     const appName = req.body.app;
-    if (!['happ', 'incy', 'karing', 'router', 'sub', 'portal'].includes(appName)) return res.status(400).json({ error: 'Выберите тип ссылки.' });
+    if (!['happ', 'incy', 'karing', 'router', 'sub', 'base64', 'xjson', 'portal'].includes(appName)) return res.status(400).json({ error: 'Выберите тип ссылки.' });
     try {
       if (appName === 'portal') return res.json({ link: shortPortalUrl(client) });
       if (appName === 'router') {
         if (req.body.detail === 'nodes') return res.json({ nodes: await routerNodes(client) });
         return res.json({ link: karingLinks.routerUrl(client) });
       }
-      if (appName === 'sub') return res.json({ link: karingLinks.plainUrl(client) });
+      if (['sub','base64','xjson'].includes(appName)) {
+        const nodes = appName==='xjson' ? await routerNodes(client,true) : undefined;
+        const node = nodes?.find(n=>n.nodeId===Number(req.body.nodeId)) || (!req.body.nodeId && nodes?.[0]);
+        if (nodes && !node) return res.status(404).json({error:'Нет доступного узла VLESS. Проверьте активацию и доступ клиента.'});
+        const link = node ? karingLinks.xrayUrl(client,node.nodeId) :
+          appName==='base64' ? karingLinks.base64Url(client) : karingLinks.plainUrl(client);
+        const qr = await QRCode.toDataURL(link,{width:420,margin:4,errorCorrectionLevel:'L'});
+        return res.json({link,qr,nodes,nodeId:node?.nodeId});
+      }
       const karing = appName === 'karing' ? karingLinks.links(client) : null;
       const link = karing?.open || (migration.links(client) || await migration.prepare(client, null))[appName];
       const qr = await QRCode.toDataURL(karing ? karingQrUrl(client) : link, { width: 420, margin: 4, errorCorrectionLevel: 'L' });

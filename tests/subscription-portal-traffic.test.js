@@ -1407,3 +1407,58 @@ test('routing preview and subscription inherit first primary policy over reserve
   const direct=await post('/routing/preview',{_csrf:csrf,query:'example.ru'});
   assert.equal((await direct.json()).results[0].path,'Напрямую');
 });
+
+test('legacy export QR and signed single Xray config', { timeout: 60000 }, async t => {
+  const dataDir = fs.mkdtempSync(path.join(projectRoot, '.tmp-client-workflows-'));
+  const mock = await startMock3xui();
+  const app = await startApp(dataDir, 'production');
+  seedSubscription(dataDir, mock.port);
+  const db = new Database(path.join(dataDir, 'app.db'));
+  t.after(async () => {
+    db.close();
+    await stopApp(app);
+    await new Promise(resolve => mock.server.close(resolve));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  const base = 'http://127.0.0.1:' + app.port;
+  const client = db.prepare('SELECT * FROM clients').get();
+  const cookies = new Map();
+  let csrf = '';
+  async function request(route, data, extraHeaders = {}) {
+    const headers = { 'X-Nexus-Workspace': 'main', ...extraHeaders };
+    if (cookies.size) headers.Cookie = [...cookies.values()].join('; ');
+    if (data) headers['Content-Type'] = 'application/x-www-form-urlencoded';
+    const body = data ? new URLSearchParams({ _csrf: csrf, ...data }) : undefined;
+    const response = await fetch(base + route, { method: data ? 'POST' : 'GET', headers, body, redirect: 'manual' });
+    for (const value of response.headers.getSetCookie()) cookies.set(value.split('=')[0], value.split(';')[0]);
+    const text = await response.text();
+    csrf = text.match(/name="csrf-token" content="([^"]+)"/)?.[1] || csrf;
+    return { status: response.status, headers: response.headers, text, location: response.headers.get('location') };
+  }
+  await request('/login');
+  assert.equal((await request('/login', { username: 'admin', password: 'test-password-strong' })).status, 302);
+  assert.equal((await request('/clients')).status, 200);
+
+  const route='/clients/'+client.id+'/app-subscription';
+  const results={};
+  for (const kind of ['sub','base64','xjson']) {
+    const response=await request(route,{app:kind});
+    assert.equal(response.status,200,response.text.slice(0,100));
+    const {link,qr}=JSON.parse(response.text);
+    assert.ok(qr.startsWith('data:image/png;base64,'));
+    assert.ok(!link.includes(client.sub_slug));
+    const url=new URL(link).pathname;
+    const r=await fetch(base+url);
+    assert.equal(r.status,200,kind);
+    results[kind]=await r.text();
+    assert.equal((await fetch(base+url+'0')).status,404);
+  }
+  assert.match(results.sub,/vless:/i);
+  assert.equal(Buffer.from(results.base64,'base64').toString(),results.sub);
+  const x=JSON.parse(results.xjson);
+  assert.equal(x.outbounds.length,1);
+  assert.equal(x.outbounds[0].protocol,'vless');
+  assert.ok(x.inbounds.every(i=>i.listen==='127.0.0.1'));
+  assert.equal(x.autoSelect,undefined);
+  assert.equal((await request(route,{app:'xjson',nodeId:'99999'})).status,404);
+});
